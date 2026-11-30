@@ -71,6 +71,9 @@ pub struct Cue {
     generation: Arc<AtomicU32>,
     volume: Arc<AtomicU32>,
     boost: Arc<AtomicU32>,
+    /// Playback speed (f32 bits, 0 meaning 1.0). Listen along nudges it a
+    /// fraction of a percent to stay in time with everyone else.
+    speed: Arc<AtomicU32>,
     /// Track the player is being moved to; only its announcement arms.
     expect: Arc<Mutex<Option<String>>>,
     stale: Arc<AtomicU8>,
@@ -143,6 +146,18 @@ impl Cue {
         f32::from_bits(self.boost.load(Ordering::Relaxed))
     }
 
+    /// 1.0 is normal. Kept within ±5%: it's for staying in time, not for
+    /// changing how the music sounds.
+    pub fn set_speed(&self, v: f32) {
+        let v = if v.is_finite() { v.clamp(0.95, 1.05) } else { 1.0 };
+        self.speed.store(v.to_bits(), Ordering::Relaxed);
+    }
+
+    fn speed(&self) -> f32 {
+        let v = f32::from_bits(self.speed.load(Ordering::Relaxed));
+        if v > 0.0 { v } else { 1.0 }
+    }
+
     /// How far what's coming out of the speakers is behind the decoder, ms:
     /// the audio queued for the device plus the device's own buffer. librespot
     /// reports the decoder's position; Studio subtracts this so the position
@@ -154,7 +169,8 @@ impl Cue {
         }
         let rate = rate as f64;
         let queued = self.queued.load(Ordering::Relaxed).max(0) as f64 / NUM_CHANNELS as f64;
-        ((queued + DEVICE_FRAMES as f64) / rate * 1000.0) as u64
+        // Sped up, the queue plays out faster, so it's that much less behind.
+        ((queued + DEVICE_FRAMES as f64) / (rate * self.speed() as f64) * 1000.0) as u64
     }
 
     pub fn set_eq(&self, settings: Option<eq::Settings>) {
@@ -336,6 +352,7 @@ pub struct CuedSink {
     cue: Cue,
     live: Arc<AtomicUsize>,
     volume: f32,
+    speed: f32,
     analyser: Analyser,
     limiter: Limiter,
     /// The device's rate, and the converter to it (None when it's 44.1 kHz).
@@ -374,6 +391,7 @@ impl CuedSink {
             cue,
             live: Arc::default(),
             volume,
+            speed: 1.0,
             analyser: Analyser::new(SAMPLE_RATE),
             limiter: Limiter::new(SAMPLE_RATE),
             rate,
@@ -391,6 +409,11 @@ impl CuedSink {
         if v != self.volume {
             self.volume = v;
             self.sink.set_volume(v);
+        }
+        let s = self.cue.speed();
+        if s != self.speed {
+            self.speed = s;
+            self.sink.set_speed(s);
         }
     }
 }

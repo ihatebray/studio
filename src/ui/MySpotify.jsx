@@ -35,6 +35,7 @@ import { pageWash, recordWashSource, sampleCoverTheme } from '../lib/coverTheme.
 import { BoundedMap } from '../lib/boundedMap.js';
 import { ArtistLinks, PlayIcon } from './sharedUI.jsx';
 import { EmptyState, PlayingBars } from './home/common.jsx';
+import { hasPlaceholderTitles } from '../lib/placeholderTitles.js';
 
 /* ------------------------------------------------------------------ data */
 
@@ -806,7 +807,11 @@ const countdownAlbums = new BoundedMap(120);
 const foldName = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 function countdownAlbum(x) {
   const hit = countdownAlbums.get(x.key);
-  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.promise;
+  /* Once it's out, a copy from before then, or one still showing Spotify's
+     "Track 1", "Track 2"…, is asked for again: the real titles are there. */
+  const out = Date.now() >= releaseTime(x);
+  const stale = hit && out && (hit.at < releaseTime(x) || hit.placeholders);
+  if (hit && !stale && Date.now() - hit.at < 10 * 60 * 1000) return hit.promise;
   const api = window.electronAPI;
   const work = (async () => {
     let id = x.albumId;
@@ -821,7 +826,9 @@ function countdownAlbum(x) {
     return (r?.tracks || []).map((t) => ({ ...t, albumId: id }));
   })();
   const promise = Promise.race([work, new Promise((res) => { setTimeout(() => res([]), 10_000); })]);
-  countdownAlbums.set(x.key, { at: Date.now(), promise });
+  const entry = { at: Date.now(), promise, placeholders: false };
+  promise.then((rows) => { entry.placeholders = hasPlaceholderTitles(rows); }, () => {});
+  countdownAlbums.set(x.key, entry);
   return promise;
 }
 

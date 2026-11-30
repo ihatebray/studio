@@ -272,6 +272,8 @@ function start() {
     proc = null;
     if (quitting) return;
     if (intentionalStop) { intentionalStop = false; setStatus('stopped'); return; }
+    // A song that was playing picks up again once the restarted helper signs in.
+    if (last.state === 'playing' || last.state === 'loading') reconnecting = true;
     broadcast({ event: 'stopped', id: last.id });
     last = { ...last, state: 'stopped' };
     /* Restart with backoff: 1s, 2s, 4s… capped at 30s, and give up after
@@ -436,6 +438,13 @@ export function registerSpotifyPlayerIpc(ipcMain) {
   ipcMain.handle('spotifyPlayer:boost', (_e, v) => {
     boost = Math.min(16, Math.max(1, Number(v) || 1));
     write({ cmd: 'boost', value: boost }); // any time; a helper not up yet gets it on 'ready'
+    return { ok: true };
+  });
+  /* Listen along keeps in time by playing a fraction of a percent fast or
+     slow. Not carried into a restart: the session sets it again. */
+  ipcMain.handle('spotifyPlayer:speed', (_e, v) => {
+    const n = Number(v);
+    write({ cmd: 'speed', value: Number.isFinite(n) ? Math.min(1.05, Math.max(0.95, n)) : 1 });
     return { ok: true };
   });
   ipcMain.handle('spotifyPlayer:leveling', (_e, on, pregainDb = 0) => {

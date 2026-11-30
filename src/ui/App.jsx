@@ -22,6 +22,8 @@ import WindowControls from './WindowControls.jsx';
 import Changelog from './Changelog.jsx';
 import { changelogSince } from '../changelog.js';
 import { EQ_BANDS, EQ_Q, EQ_DEFAULT, readEq, eqHeadroomDb } from '../lib/eq.js';
+import { inSession, listenState, onListen, clearListenError, sessionPlay, sessionPause, sessionNext, sessionPrev, sessionSeek, sessionAdd, sessionSeed } from '../lib/listenAlong.js';
+import { useListenSync } from '../lib/useListenSync.js';
 
 function uid() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -604,6 +606,8 @@ export default function App() {
   /** When this matches the active queue slot + file, we must not set `audio.src` again or playback restarts from 0. */
   const lastAudioLoadKeyRef = useRef(null);
   const handleNextRef = useRef(null);
+  // In a listen along session: songs load but the session starts them (useListenSync).
+  const listenHoldRef = useRef(false);
   const libraryRef = useRef([]);
   libraryRef.current = library;
   const queueRef = useRef([]);
@@ -1278,6 +1282,7 @@ export default function App() {
   // Driven by the active element's timeupdate. Decides when to preload and
   // when to fire the handoff.
   const maybeStartHandoff = useCallback((el) => {
+    if (inSession()) return; // the session decides what's next and when
     if (el.isSpotify) {
       /* The helper plays one track at a time, so there's no handoff. Tell it
          what's next ~10s early (librespot buffers it for a near-gapless
@@ -1333,6 +1338,7 @@ export default function App() {
   maybeStartHandoffRef.current = maybeStartHandoff;
 
   const handleNext = useCallback(() => {
+    if (inSession()) { sessionNext(); return; }
     // Manual navigation cancels any in-flight transition and resets gains so
     // they don't get stuck mid-ramp; the load effect then hard-cuts normally.
     handoffArmedRef.current = false;
@@ -1363,6 +1369,50 @@ export default function App() {
 
   handleNextRef.current = handleNext;
 
+  /* Listen along: the session's song plays here, in time with everyone. */
+  useListenSync({ audioRef, library, setQueue, setCurrentIndex, holdRef: listenHoldRef });
+  const addToSession = useCallback(async (rows, where) => {
+    const n = await sessionAdd(rows, { where });
+    if (n) {
+      pushToast({ message: n > 1 ? `${n} songs added to the session` : where === 'next' ? 'Playing next for everyone' : 'Added to the session' });
+    }
+  }, [pushToast]);
+  /* Your music into an empty session: the song you're on, from where it
+     is, and what's queued after it. On starting a session, and on pressing
+     Play in one that has nothing in it. */
+  const seedingRef = useRef(false);
+  const seedSession = useCallback(async () => {
+    const st = listenState();
+    if (seedingRef.current || !st.session || st.session.hostId !== st.me || st.session.now) return false;
+    const q = queueRef.current || [];
+    const i = currentIndexRef.current;
+    if (!(i >= 0 && q[i])) return false;
+    seedingRef.current = true;
+    try {
+      return await sessionSeed(q.slice(i, i + 31), {
+        getPlaying: () => { const a = audioRef.current; return !!a && !a.paused; },
+        getPos: () => {
+          const a = audioRef.current;
+          if (!a) return 0;
+          return (a.isSpotify && a.truePosition ? a.truePosition() : a.currentTime) * 1000;
+        },
+      });
+    } finally {
+      seedingRef.current = false;
+    }
+  }, []);
+  useEffect(() => onListen((st) => {
+    if (st.status === 'live' && st.seedPending && st.session && !st.session.now) seedSession();
+  }), [seedSession]);
+
+  // What the session wouldn't let you do (a host-only skip, say), said once.
+  useEffect(() => onListen((st) => {
+    if (st.error && (st.status === 'live' || st.status === 'reconnecting')) {
+      pushToast({ message: st.error, kind: 'warning' });
+      clearListenError();
+    }
+  }), [pushToast]);
+
   /* Spotify playback problems (helper not built, sign-in needed, a track
      that isn't available) arrive as 'error' on the stand-in element. Say
      why, and skip a single track Spotify won't play instead of stalling.
@@ -1384,7 +1434,7 @@ export default function App() {
       }
       lastMsg = msg;
       lastAt = now;
-      if (e?.code !== 'unavailable' || audioRef.current !== sp) return;
+      if (e?.code !== 'unavailable' || audioRef.current !== sp || inSession()) return;
       skips += 1;
       if (skips > MAX_AUTO_SKIPS) {
         pushToast({
@@ -1443,6 +1493,8 @@ export default function App() {
         }
         // Active element ended with no handoff in flight → normal advance.
         if (handoffArmedRef.current) { handoffArmedRef.current = false; return; }
+        // In a session the relay moves everyone on together, not each app.
+        if (inSession()) return;
         handleNextRef.current();
       };
       const onPlay = () => {
@@ -1516,7 +1568,7 @@ export default function App() {
       resetCrossfadeGains();
       sp.volume = perceptualVolume(volume);
       sp.loadTrack(sid, seed);
-      sp.play();
+      if (!listenHoldRef.current) sp.play();
       return;
     }
     // Back to a local file: stop the helper and hand the bar back.
@@ -1529,7 +1581,7 @@ export default function App() {
       if (window.electronAPI?.getPlaybackUrl) {
         holdFile(audio, currentTrack.filePath);
         audio.src = window.electronAPI.getPlaybackUrl(currentTrack.filePath);
-        audio.play().catch(() => {});
+        if (!listenHoldRef.current) audio.play().catch(() => {});
       } else if (currentTrack.objectUrl) {
         holdFile(audio, null);
         audio.src = currentTrack.objectUrl;
@@ -1579,6 +1631,26 @@ export default function App() {
   }, [normalization, libraryBootstrapped, library.length]);
 
   const togglePlay = () => {
+    if (inSession()) {
+      const n = listenState().session?.now;
+      if (!n) {
+        /* An empty session. The host's buttons still work on their own music
+           (the session takes it as it is when it lands); anyone else's song
+           starts the session. */
+        const st = listenState();
+        if (st.session?.hostId === st.me) {
+          if (currentTrack && audioRef.current) {
+            if (isPlaying) audioRef.current.pause(); else audioRef.current.play().catch(() => {});
+          }
+          if (!st.seedPending) seedSession();
+        } else if (currentTrack) {
+          addToSession([currentTrack], 'end');
+        }
+        return;
+      }
+      if (n.playing) sessionPause(); else sessionPlay();
+      return;
+    }
     if (!currentTrack) {
       if (library.length > 0) {
         const sorted = sortByTitle(library);
@@ -1594,6 +1666,7 @@ export default function App() {
   };
 
   const handlePrev = () => {
+    if (inSession()) { sessionPrev(); return; }
     if (queue.length === 0) return;
     if (audioRef.current.currentTime > 3) { audioRef.current.currentTime = 0; return; }
     // Manual navigation cancels any in-flight transition and resets gains.
@@ -1623,6 +1696,7 @@ export default function App() {
     if (!audio) return;
     const t = Number(seconds);
     if (!Number.isFinite(t)) return;
+    if (inSession()) { sessionSeek(t * 1000); return; }
 
     const maxFromElement = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
     const maxFromState = Number.isFinite(duration) && duration > 0 ? duration : 0;
@@ -1789,6 +1863,8 @@ export default function App() {
    * the queue back and keeps it; any other list replaces it.
    */
   const playTrack = (track, sortedList, context = 'list', from = null) => {
+    // In a session, playing a song adds it to everyone's queue.
+    if (inSession()) { addToSession([track], 'end'); return; }
     let q;
     let idx = 0;
     if (context === 'single') {
@@ -1822,6 +1898,7 @@ export default function App() {
   const addToQueue = useCallback((tracks) => {
     const rows = Array.isArray(tracks) ? tracks : [tracks];
     if (!rows.length) return;
+    if (inSession()) { addToSession(rows, 'end'); return; }
     setQueue((prev) => {
       // If there's nothing playing yet, treat the first add as "play this now"
       if (prev.length === 0 || currentIndex < 0) {
@@ -1836,6 +1913,7 @@ export default function App() {
   const playNext = useCallback((tracks) => {
     const rows = Array.isArray(tracks) ? tracks : [tracks];
     if (!rows.length) return;
+    if (inSession()) { addToSession(rows, 'next'); return; }
     setQueue((prev) => {
       if (prev.length === 0 || currentIndex < 0) {
         setCurrentIndex(0);

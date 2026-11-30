@@ -8,6 +8,66 @@
 
 export const CHANGELOG = [
   {
+    version: '0.1.3',
+    date: '2026-11-30',
+    sections: [
+      {
+        heading: 'New',
+        items: [
+          { lead: 'Listen Along', text: 'Listen to music with friends, in perfect sync, wherever they are.', sub: [
+            'Click the Listen Along button in the Now Playing bar, then Start. Whatever you’re playing keeps going.',
+            'Friends join by typing the six-character code you send them. It joins as soon as all six are in.',
+            'Everyone hears the same moment of the same song, kept in sync the whole way through.',
+            'Anyone can add songs to Up Next, drag them into a new order or remove them.',
+            'Each song plays from Spotify or from your own copy, whichever you have.',
+            'Recent Sessions lets you rejoin a session you were in, with what’s playing and how many are listening.',
+          ] },
+          { lead: 'The Hangout', text: 'Open a session big, with everyone and everything in one place.', sub: [
+            'The song playing, its cover and its lyrics, synced, on the left.',
+            'Chat, Up Next and People on the right.',
+            'Send reactions that pop up for everyone.',
+            'Shrink it back to a small panel that you can drag anywhere, so the rest of Studio stays usable.',
+          ] },
+          { lead: 'Session Bar', text: 'While you’re in a session, a bar above the Now Playing bar shows who you’re with.', sub: [
+            'The latest chat message shows there for a moment, then the song and who added it.',
+            'Open Hangout opens the session, with a count of messages you haven’t read.',
+            'Studio tells you when someone joins or leaves.',
+          ] },
+          { lead: 'Host Controls', text: 'The host decides who can add songs and who can pause and skip.', sub: [
+            'Find them behind the gear at the top of the session.',
+            'Make someone else host or remove them from People.',
+            'Leave hands the session to someone else. End Session ends it for everyone.',
+          ] },
+        ],
+      },
+      {
+        heading: 'Changed',
+        items: [
+          { lead: 'Now Playing Menu', text: 'The menu is now only about the song. Fullscreen, Dark Mode, Immerse, Change Colors and Compact Mode moved into a Display option that opens beside it.' },
+          { lead: 'Album View', text: 'Auto, Dark, Color, Full Color and Immerse are now in one Look button at the top.', sub: [
+            'An album you already have all of no longer shows the download Quality or Sources.',
+          ] },
+          { lead: 'Artists', text: 'Artists without a photo now show their album cover instead of their initials.', sub: [
+            'Play counts only show once you’ve played an artist.',
+          ] },
+          { lead: 'Songs', text: 'When the list gets narrow, like in a small window with the side panel open, the artist moves under the title and the song length stays in view.', sub: [
+            'The A to Z letters along the side show every other letter in a short list, so they no longer run into each other.',
+          ] },
+          { lead: 'Buttons', text: 'The last few round buttons, like Follow, Connect Spotify and the cover buttons in Edit Info, now match the rest of Studio.' },
+        ],
+      },
+      {
+        heading: 'Fixed',
+        items: [
+          'Fixed music pausing and staying paused after Studio reconnected to Spotify, most often partway through a long playlist with Studio minimized.',
+          'Fixed Spotify songs not picking back up after the Spotify helper restarted.',
+          'Fixed countdown albums keeping their hidden “Track 1”, “Track 2”… names after they came out. The real names now show the moment the album is out, and albums and saved songs that were stuck fix themselves.',
+          'Fixed albums counting as out the evening before their release day in the Americas.',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.1.2',
     date: '2026-11-04',
     sections: [

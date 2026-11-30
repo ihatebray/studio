@@ -1,0 +1,13 @@
+# Studio listen along relay. Deploy with:  npx wrangler deploy
+name = "studio-listen"
+main = "src/index.js"
+compatibility_date = "2025-04-01"
+
+[[durable_objects.bindings]]
+name = "SESSION"
+class_name = "Session"
+
+# SQLite-backed Durable Objects are the kind the free plan includes.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Session"]

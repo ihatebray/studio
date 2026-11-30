@@ -13,3 +13,6 @@ spotify-user-token.json
 studio-spotify/target/
 
 dist/
+
+# Listen along relay: local dev state
+relay/.wrangler/

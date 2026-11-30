@@ -37,6 +37,8 @@ import { DIALOG_CSS, Dialog, MENU_SURFACE, MI, MenuHead, MenuItem, Modal, Object
 import SettingsPage from './home/SettingsPage.jsx';
 import LibraryPage from './home/LibraryPage.jsx';
 import { IMPORT_ICONS, ImportMenuItem } from './home/Library.jsx';
+import ListenAlongPanel, { ListenStrip, LISTEN_STRIP_H } from './ListenAlong.jsx';
+import { useListen, inSession, resolveSong, onListen } from '../lib/listenAlong.js';
 
 /** An album name for comparing: case and spacing don't count. */
 const normAlbum = (a) => String(a || '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -367,6 +369,9 @@ export default function StudioHome({
      name of a new one being made (null when not). */
   const [plSub, setPlSub] = useState(null);
   const plSubTimer = useRef(null);
+  // The Now Playing bar menu's Display options, opened beside it like the playlists.
+  const [dispSub, setDispSub] = useState(false);
+  const dispSubTimer = useRef(null);
   const [editingTrack, setEditingTrack] = useState(null);
   /* Clearing is irreversible, so it's gated behind a typed confirmation rather
      than a single click — this is the one action in Settings that can't be
@@ -476,7 +481,7 @@ export default function StudioHome({
   }, [lyricSel, lyricsData]);
 
 
-  const closeMenu = useCallback(() => { setRowMenu(null); setPlSub(null); }, []);
+  const closeMenu = useCallback(() => { setRowMenu(null); setPlSub(null); setDispSub(false); }, []);
 
   /* The click-away listener must IGNORE presses inside the menu.
      `mousedown` on window fires BEFORE a button's `onClick`, so an unguarded
@@ -571,7 +576,7 @@ export default function StudioHome({
   const openRowMenu = useCallback((e, track, extra = null) => {
     e.preventDefault();
     e.stopPropagation();
-    setPlSub(null);
+    setPlSub(null); setDispSub(false);
     const d = libDetailRef.current;
     setRowMenu({ x: e.clientX, y: e.clientY, track, ...(extra || {}), playlistId: track && d?.kind === 'playlist' ? d.key : null });
   }, []);
@@ -587,7 +592,7 @@ export default function StudioHome({
       track = null;
     }
     if (!track && !row?.spotifyId) return;
-    setPlSub(null);
+    setPlSub(null); setDispSub(false);
     // `playlistId`: one of your playlists, open in the album view.
     setRowMenu({ x: e.clientX, y: e.clientY, track, row, queueIndex, playlistId: track ? playlistId : null });
   }, []);
@@ -1706,6 +1711,39 @@ export default function StudioHome({
   const [albumEditScope, setAlbumEditScope] = useState(null);  // AlbumMetadataEditor scope
   /* The Now Playing bar's playlist popover: { track, x, y, above }. */
   const [plPicker, setPlPicker] = useState(null);
+
+  /* Listen along: a floating panel off the Now Playing bar. The button
+     opens and closes it; the app stays usable while it's up. */
+  const listen = useListen();
+  const [listenPanel, setListenPanel] = useState(null); // { x, y }
+  const openListen = useCallback((e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    setListenPanel((p) => (p ? null : { x: r.right + 8, y: r.top }));
+  }, []);
+  // Someone joining or leaving the session, said briefly.
+  useEffect(() => {
+    let seen = null;
+    return onListen((st) => {
+      const chat = st.chat || [];
+      const last = chat[chat.length - 1];
+      if (st.status !== 'live' && st.status !== 'reconnecting') { seen = null; return; }
+      if (seen == null) { seen = last?.id || ''; return; } // just joined: what's there is history
+      if (!last || last.id === seen) return;
+      const at = chat.findIndex((m) => m.id === seen);
+      const fresh = seen && at < 0 ? [last] : chat.slice(at + 1);
+      seen = last.id;
+      for (const m of fresh) {
+        if ((m.kind === 'join' || m.kind === 'leave') && m.name !== listen.session?.members?.find((x) => x.cid === st.me)?.name) {
+          pushToast?.({ message: m.kind === 'join' ? `${m.name} joined the session` : `${m.name} left the session` });
+        }
+      }
+    });
+  }, [pushToast]);
+  // A session song's cover: yours when you have it, else the one it came with.
+  const listenArt = useCallback((song) => {
+    const t = resolveSong(song, library, { canStream: false });
+    return (t && coverFor(t)) || song?.art || '';
+  }, [library, coverFor]);
   // Clear the filter when you open a different record — carrying it over makes
   // a full album look half-empty.
   useEffect(() => { setDetailFilter(''); }, [libDetail?.key]);
@@ -3253,18 +3291,21 @@ export default function StudioHome({
   }, [srChannel]);
 
   const barShown = !!currentTrack;
+  // The listen along strip takes its own row above the bar, like a toast lane.
+  const stripShown = barShown && !npFull && !listenPanel && (listen.status === 'live' || listen.status === 'reconnecting');
+  const stripLane = stripShown ? LISTEN_STRIP_H + (compactMode ? 10 : 12) : 0;
   useEffect(() => {
     const gutter = compactMode ? 10 : 16;
     const gap = compactMode ? 10 : 12;
     setToastLayout({
       gutter, gap,
-      reserve: barShown ? gutter + 86 + gap : gutter,
+      reserve: barShown ? gutter + 86 + gap + stripLane : gutter,
       barLeft: compactMode ? gutter : SIDEBAR_W,
       sidebarW: compactMode ? 0 : SIDEBAR_W,
       shellTop: compactMode ? gutter : TOPBAR_H,
       barShown, barH: 86,
     });
-  }, [compactMode, barShown]);
+  }, [compactMode, barShown, stripLane]);
 
   const compactVizCtx = useMemo(() => ({
     enabled: compactMode, style: compactViz,
@@ -3414,7 +3455,7 @@ export default function StudioHome({
       /* + the notification lane, when notifications are set to take one
          (Toasts.jsx sets it on :root and eases it). */
       '--np-reserve': `calc(${currentTrack
-        ? (compactMode ? `${10 + 86 + 10}px` : `${16 + 86 + 12}px`)
+        ? (compactMode ? `${10 + 86 + 10 + stripLane}px` : `${16 + 86 + 12 + stripLane}px`)
         : (compactMode ? '10px' : '16px')} + var(--st-toast-lane, 0px))`,
       '--row-h': `${LIB_ROW_H}px`,
     }}>
@@ -3904,7 +3945,7 @@ export default function StudioHome({
           ? library.filter((x) => (x.album || '').toLowerCase() === (t.album || '').toLowerCase()
               && primaryArtistOf(x).toLowerCase() === primaryArtistOf(t).toLowerCase())
           : [];
-        const close = () => { setRowMenu(null); setPlSub(null); };
+        const close = () => { setRowMenu(null); setPlSub(null); setDispSub(false); };
         const inPls = saved ? playlists.filter((p) => (p.trackIds || []).includes(t.id)) : [];
         const sid = row?.spotifyId || t.spotifyId || spotifyIdOf(t) || null;
         const artistName = row ? String(row.artists || '').split(', ')[0] : primaryArtistOf(t);
@@ -3949,10 +3990,10 @@ export default function StudioHome({
         const qMax = queue.length - 1;
         const qMin = queueIndex + 1;
         /* Wide enough for the longest label next to its shortcut on one line.
-           The bar's menu adds the app options, whose shortcuts are longer. */
-        const menuW = rowMenu.bar ? 316 : 280;
+           The bar's app options (longer shortcuts) open beside it, in Display. */
+        const menuW = 280;
         const menuLeft = Math.max(8, Math.min(rowMenu.x, (typeof window !== 'undefined' ? window.innerWidth : 1400) - menuW - 12));
-        const subOnLeft = menuLeft + menuW + 244 > (typeof window !== 'undefined' ? window.innerWidth : 1400);
+        const subOnLeft = menuLeft + menuW + 300 > (typeof window !== 'undefined' ? window.innerWidth : 1400);
         const chev = (
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: 0.5, flexShrink: 0 }}>
             <path d="M9 6l6 6-6 6" />
@@ -4064,7 +4105,7 @@ export default function StudioHome({
                   clicking one that has it (ticked) takes it out. */}
               {onAddTracksToPlaylist && !row?.notOut ? (
                 <div style={{ position: 'relative' }}
-                  onMouseEnter={() => { clearTimeout(plSubTimer.current); setPlSub((c) => c || {}); }}
+                  onMouseEnter={() => { clearTimeout(plSubTimer.current); setDispSub(false); setPlSub((c) => c || {}); }}
                   onMouseLeave={(e) => { clearTimeout(plSubTimer.current); const host = e.currentTarget; plSubTimer.current = setTimeout(() => { if (!host.contains(document.activeElement) || document.activeElement?.tagName !== 'INPUT') setPlSub(null); }, 220); }}>
                   <MenuItem accentRgb={acc} onClick={() => setPlSub((c) => c || {})}
                     icon={<><rect x="3" y="3" width="18" height="18" rx="5" /><path d="M12 8.5v7M8.5 12h7" /></>}
@@ -4132,34 +4173,48 @@ export default function StudioHome({
                   label="Edit info" />
               ) : null}
 
-              {/* From the Now Playing bar's "…": the player's own options. */}
+              {/* From the Now Playing bar's "…": the player's own options, in a
+                  Display row that opens beside the menu, so the menu itself
+                  is only about the song. */}
               {rowMenu.bar ? (
-                <>
-                  {sep}
-                  <MenuItem accentRgb={acc} onClick={() => { close(); setNpFull((v) => !v); }}
-                    icon={<path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" />}
-                    label={npFull ? 'Exit Fullscreen' : 'Enter Fullscreen'} keys={keysText('fullscreen')} />
-                  <MenuItem accentRgb={acc} onClick={() => { close(); setThemeKey('darkMode', !dark); }}
-                    icon={<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />}
-                    label={dark ? 'Turn Off Dark Mode' : 'Turn On Dark Mode'} keys={keysText('darkMode')} />
-                  {/* Immerse and the record's color both paint surfaces Dark
-                      mode keeps dark, so they wait until it's off. */}
-                  {!dark ? (
-                    <MenuItem accentRgb={acc} onClick={() => { close(); toggleNpAnimatedBg(); }}
-                      icon={<path d="M12 3.2c3.4 3.6 5.4 6.2 5.4 8.9a5.4 5.4 0 1 1-10.8 0c0-2.7 2-5.3 5.4-8.9z" />}
-                      label={npAnimatedBg ? 'Turn Off Immerse' : 'Turn On Immerse'} keys={keysText('immerse')} />
+                <div style={{ position: 'relative' }}
+                  onMouseEnter={() => { clearTimeout(dispSubTimer.current); setPlSub(null); setDispSub(true); }}
+                  onMouseLeave={() => { clearTimeout(dispSubTimer.current); dispSubTimer.current = setTimeout(() => setDispSub(false), 220); }}>
+                  <MenuItem accentRgb={acc} onClick={() => setDispSub(true)}
+                    icon={<><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 21h8M12 17v4" /></>}
+                    label="Display" trailing={chev} />
+                  {dispSub ? (
+                    <div data-rowmenu=""
+                      style={{
+                        position: 'absolute', bottom: -6, [subOnLeft ? 'right' : 'left']: 'calc(100% + 9px)',
+                        width: 290, ...MENU_SURFACE, animation: 'stFadeUp 0.12s ease both',
+                      }}>
+                      <MenuItem accentRgb={acc} onClick={() => { close(); setNpFull((v) => !v); }}
+                        icon={<path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" />}
+                        label={npFull ? 'Exit Fullscreen' : 'Enter Fullscreen'} keys={keysText('fullscreen')} />
+                      <MenuItem accentRgb={acc} onClick={() => { close(); setThemeKey('darkMode', !dark); }}
+                        icon={<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />}
+                        label={dark ? 'Turn Off Dark Mode' : 'Turn On Dark Mode'} keys={keysText('darkMode')} />
+                      {/* Immerse and the record's color both paint surfaces Dark
+                          mode keeps dark, so they wait until it's off. */}
+                      {!dark ? (
+                        <MenuItem accentRgb={acc} onClick={() => { close(); toggleNpAnimatedBg(); }}
+                          icon={<path d="M12 3.2c3.4 3.6 5.4 6.2 5.4 8.9a5.4 5.4 0 1 1-10.8 0c0-2.7 2-5.3 5.4-8.9z" />}
+                          label={npAnimatedBg ? 'Turn Off Immerse' : 'Turn On Immerse'} keys={keysText('immerse')} />
+                      ) : null}
+                      {/* The color strip hangs off the Now Playing bar, which isn't
+                          mounted in fullscreen, so the item goes with it. */}
+                      {!npFull && !dark ? (
+                        <MenuItem accentRgb={acc} onClick={() => { close(); setColourStripReq((n) => n + 1); }}
+                          icon={<><circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" /></>}
+                          label="Change Colors" keys={keysText('colour')} />
+                      ) : null}
+                      <MenuItem accentRgb={acc} onClick={() => { close(); toggleCompactMode(); }}
+                        icon={<><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M3 15h18" /></>}
+                        label={compactMode ? 'Turn Off Compact Mode' : 'Turn On Compact Mode'} keys={keysText('compact')} />
+                    </div>
                   ) : null}
-                  {/* The color strip hangs off the Now Playing bar, which isn't
-                      mounted in fullscreen, so the item goes with it. */}
-                  {!npFull && !dark ? (
-                    <MenuItem accentRgb={acc} onClick={() => { close(); setColourStripReq((n) => n + 1); }}
-                      icon={<><circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" /></>}
-                      label="Change Colors" keys={keysText('colour')} />
-                  ) : null}
-                  <MenuItem accentRgb={acc} onClick={() => { close(); toggleCompactMode(); }}
-                    icon={<><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M3 15h18" /></>}
-                    label={compactMode ? 'Turn Off Compact Mode' : 'Turn On Compact Mode'} keys={keysText('compact')} />
-                </>
+                </div>
               ) : null}
               {saved && onRemoveFromLibrary && !inQueue ? (
                 <>
@@ -4397,6 +4452,10 @@ export default function StudioHome({
 
       {currentTrack && !npFull ? (
         <>
+          {/* In a listen along session: who you're with, just above the bar. */}
+          {stripShown ? (
+            <ListenStrip onOpen={() => setListenPanel({ wide: true, above: (compactMode ? 10 : 16) + 86, n: Date.now() })} />
+          ) : null}
           {/* Colour override for this record: a tab that pulls out of the
               bar's top edge on hover. */}
           <ColourStrip
@@ -4465,6 +4524,8 @@ export default function StudioHome({
             openPlaylistPicker(t, { x: r.right - 288, y: r.top - 10, above: true });
           } : null}
           onMore={openBarMenu}
+          onListenAlong={openListen}
+          listenCount={inSession() ? (listen.session?.members?.length || 0) : 0}
           from={theme.npSource !== false ? npFromShown : null}
           /* A playlist (Liked Songs and mixes are playlists too) always has
              its own line: it isn't the song's, so it shouldn't read as part of
@@ -4684,6 +4745,10 @@ export default function StudioHome({
             onClose={() => setAlbumEditScope(null)}
           />
         </React.Suspense>
+      ) : null}
+
+      {listenPanel ? (
+        <ListenAlongPanel anchor={listenPanel} artFor={listenArt} lyrics={popoutLyrics} onClose={() => setListenPanel(null)} />
       ) : null}
 
       {plPicker ? (() => {

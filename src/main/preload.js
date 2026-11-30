@@ -168,6 +168,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   spotifyPlayerSeek: (ms) => ipcRenderer.invoke('spotifyPlayer:seek', ms),
   spotifyPlayerVolume: (v) => ipcRenderer.invoke('spotifyPlayer:volume', v),
   spotifyPlayerBoost: (v) => ipcRenderer.invoke('spotifyPlayer:boost', v),
+  spotifyPlayerSpeed: (v) => ipcRenderer.invoke('spotifyPlayer:speed', v),
   spotifyPlayerLeveling: (on, pregainDb) => ipcRenderer.invoke('spotifyPlayer:leveling', on, pregainDb),
   spotifyPlayerEq: (settings) => ipcRenderer.invoke('spotifyPlayer:eq', settings),
   loudnessOf: (filePath) => ipcRenderer.invoke('loudness:get', filePath),

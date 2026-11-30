@@ -18,6 +18,7 @@ import { AnimatedGradientBg } from './VisualEffects.jsx';
 import { activeLyricIndex } from '../lib/mediaUtils.js';
 import VolumeControl from './VolumeControl.jsx';
 import { SoulseekResults, SoulseekFolder, SoulseekStyles } from './SoulseekSearch.jsx';
+import { hasPlaceholderTitles } from '../lib/placeholderTitles.js';
 
 /* =========================================================================
  *  studio — instant search
@@ -483,6 +484,47 @@ function Svg({ d, size = 15, w = 2, children, style }) {
 }
 
 /* ------------------------------------------------------------- small bits */
+
+const LOOKS = [['auto', 'Auto', 'Follow your settings'], ['dark', 'Dark'], ['color', 'Color'], ['full', 'Full Color'], ['immerse', 'Immerse']];
+
+/** An album's look as one button showing the current pick, which opens the
+ *  five choices underneath. (Five buttons across the top competed with the
+ *  album's own name.) */
+function LookMenu({ value, onPick }) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const down = (e) => { if (!wrap.current?.contains(e.target)) setOpen(false); };
+    // Esc closes this first, not the whole album view.
+    const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setOpen(false); } };
+    document.addEventListener('mousedown', down, true);
+    window.addEventListener('keydown', key, true);
+    return () => { document.removeEventListener('mousedown', down, true); window.removeEventListener('keydown', key, true); };
+  }, [open]);
+  const current = LOOKS.find(([v]) => v === value) || LOOKS[0];
+  return (
+    <div className="isx-lookpick" ref={wrap}>
+      <button type="button" className={`isx-lookbtn${open ? ' on' : ''}`} aria-haspopup="menu" aria-expanded={open}
+        aria-label={`Look: ${current[1]}`} onClick={() => setOpen((o) => !o)}>
+        <Svg size={14} w={1.9}><circle cx="13.5" cy="6.5" r="1.3" /><circle cx="17.5" cy="10.5" r="1.3" /><circle cx="8.5" cy="7.5" r="1.3" /><circle cx="6.5" cy="12.5" r="1.3" /><path d="M12 2a10 10 0 0 0 0 20c1.1 0 2-.9 2-2 0-.5-.2-1-.5-1.4-.3-.4-.5-.8-.5-1.3 0-1.1.9-2 2-2h2.3A4.7 4.7 0 0 0 22 10.6C22 5.8 17.5 2 12 2z" /></Svg>
+        <span>{current[1]}</span>
+        <Svg size={12} w={2.2}><path d="m6 9 6 6 6-6" /></Svg>
+      </button>
+      {open ? (
+        <div className="isx-lookmenu" role="menu" aria-label="Album look">
+          {LOOKS.map(([v, label, sub]) => (
+            <button key={v} type="button" role="menuitemradio" aria-checked={value === v} className={value === v ? 'on' : ''}
+              onClick={() => { onPick(v); setOpen(false); }}>
+              <span className="ck">{value === v ? <Svg size={14} w={2.4}><path d="M20 6 9 17l-5-5" /></Svg> : null}</span>
+              <span className="tx"><b>{label}</b>{sub ? <small>{sub}</small> : null}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 function QualityBadge({ q }) {
   // Nothing known about the file: no badge.
@@ -1910,9 +1952,9 @@ export default function InstantSearch({
    * in ~300ms — a real tracklist with a working Get on every row, before any
    * peer has been contacted.
    */
-  const loadAlbum = useCallback(async (album) => {
+  const loadAlbum = useCallback(async (album, { force = false } = {}) => {
     const id = album.albumId;
-    if (albumData[id]?.tracks) return;
+    if (albumData[id]?.tracks && !force) return;
     setAlbumData((m) => ({ ...m, [id]: { ...(m[id] || {}), busy: true } }));
     let tracks = [];
     let empty = false;
@@ -2110,6 +2152,29 @@ export default function InstantSearch({
     };
     await Promise.all(Array.from({ length: Math.min(EXPAND_CONCURRENCY, want.length) }, worker));
   }, [artistTracks]);
+
+  /* A countdown open when its album comes out: its tracklist is asked for
+     again at that moment, so Spotify's "Track 1", "Track 2"… turn into the
+     real titles in front of you. Once more two minutes later only if some
+     are still hidden. Nothing in between. */
+  const loadAlbumRef = useRef(loadAlbum);
+  loadAlbumRef.current = loadAlbum;
+  useEffect(() => {
+    const album = frame?.kind === 'album' ? frame.album : null;
+    const cd = album?.context?.countdown;
+    if (!cd) return undefined;
+    const at = cd.releaseAt ? Date.parse(cd.releaseAt) : new Date(`${cd.releaseDate}T00:00:00`).getTime();
+    const wait = at - Date.now();
+    if (!Number.isFinite(at) || wait <= 0 || wait > 24 * 24 * 60 * 60 * 1000) return undefined;
+    let again = null;
+    const first = setTimeout(() => {
+      loadAlbumRef.current(album, { force: true });
+      again = setTimeout(() => {
+        if (hasPlaceholderTitles(albumDataRef.current[album.albumId]?.tracks)) loadAlbumRef.current(album, { force: true });
+      }, 2 * 60 * 1000);
+    }, wait + 3000);
+    return () => { clearTimeout(first); clearTimeout(again); };
+  }, [frame?.kind, frame?.album?.albumId]);
 
   useEffect(() => {
     if (frame?.kind === 'album') {
@@ -3453,12 +3518,7 @@ export default function InstantSearch({
           ) : null}
         </div>
       ) : frame?.kind === 'album' ? (
-        <div className="isx-lookseg" role="radiogroup" aria-label="Album look">
-          {[['auto', 'Auto', 'Follow your settings'], ['dark', 'Dark'], ['color', 'Color'], ['full', 'Full Color'], ['immerse', 'Immerse']].map(([v, label, tip]) => (
-            <button key={v} type="button" role="radio" aria-checked={lookPick === v} className={lookPick === v ? 'on' : ''}
-              title={tip || undefined} onClick={() => pickLook(v)}>{label}</button>
-          ))}
-        </div>
+        <LookMenu value={lookPick} onPick={pickLook} />
       ) : null}
     </div>
   ) : null);
@@ -3472,10 +3532,17 @@ export default function InstantSearch({
   const enterHint = enterVerb ? [['↵', enterVerb]] : [];
   const pageHint = canOpenPage ? [['Ctrl ↵', 'open page']] : [];
   const albumHint = current?.kind === 'song' && current.data?.owned ? [['→', 'album']] : [];
+  /* Every song on this album is already yours: nothing to download, so the
+     footer leaves out Sources and the download Quality. */
+  const albumFullyOwned = frame?.kind === 'album' && !frame.album.collection && (() => {
+    const ts = albumData[frame.album.albumId]?.tracks || [];
+    return ts.length > 0 && ts.every((t) => t.libTrack
+      || alreadyOwned?.(t.title, t.artists || frame.album.artists, frame.album.name || undefined, t.spotifyId));
+  })();
   const footHints = embedArtist
     ? [['Esc', 'back']]
     : frame?.kind === 'album'
-    ? [['↑↓', 'move'], ...enterHint, ...(frame.album.collection ? [] : [['→', 'sources']]), ['Esc', stack.length === 1 && frame.root ? 'close' : 'back']]
+    ? [['↑↓', 'move'], ...enterHint, ...(frame.album.collection || albumFullyOwned ? [] : [['→', 'sources']]), ['Esc', stack.length === 1 && frame.root ? 'close' : 'back']]
     : frame?.kind === 'artist'
       ? [['↑↓', 'move'], ...enterHint, ...pageHint, ['Esc', 'back']]
       : items.length
@@ -3684,17 +3751,21 @@ export default function InstantSearch({
           {/* The one global setting worth having in reach. Fast is the default
               and the honest one: Spotify's catalog, YouTube's files, no
               waiting. Best is for people who'd rather wait than re-encode. */}
-          <span className="isx-footnote" style={{ marginRight: -8 }}>Quality</span>
-          <div className="isx-qtoggle" role="radiogroup" aria-label="Download quality">
-            <button type="button" role="radio" aria-checked={quality === 'fast'}
-              className={quality === 'fast' ? 'on' : ''}
-              title="Spotify catalog, downloaded through YouTube. Instant."
-              onClick={() => setQualityMode('fast')}>Fast</button>
-            <button type="button" role="radio" aria-checked={quality === 'best'}
-              className={quality === 'best' ? 'on' : ''}
-              title="Also checks Soulseek for lossless. Slower, better files."
-              onClick={() => setQualityMode('best')}>Best</button>
-          </div>
+          {!albumFullyOwned ? (
+            <>
+              <span className="isx-footnote" style={{ marginRight: -8 }}>Quality</span>
+              <div className="isx-qtoggle" role="radiogroup" aria-label="Download quality">
+                <button type="button" role="radio" aria-checked={quality === 'fast'}
+                  className={quality === 'fast' ? 'on' : ''}
+                  title="Spotify catalog, downloaded through YouTube. Instant."
+                  onClick={() => setQualityMode('fast')}>Fast</button>
+                <button type="button" role="radio" aria-checked={quality === 'best'}
+                  className={quality === 'best' ? 'on' : ''}
+                  title="Also checks Soulseek for lossless. Slower, better files."
+                  onClick={() => setQualityMode('best')}>Best</button>
+              </div>
+            </>
+          ) : null}
         </div>
         )}
       </div>
@@ -3832,6 +3903,22 @@ const STYLES = `
 .isx-crumb-b { border: none; background: none; padding: 0; font: inherit; font-size: inherit;
   color: inherit; cursor: pointer; }
 .isx-crumb-b:hover { color: #fff; text-decoration: underline; text-underline-offset: 2px; }
+.isx-lookpick { position: relative; flex-shrink: 0; }
+.isx-lookbtn { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 10px; border-radius: 8px; cursor: pointer;
+  font: inherit; font-size: 12.5px; font-weight: 600; color: rgba(var(--st-fg-rgb), 0.85);
+  background: rgba(var(--st-fg-rgb), 0.06); border: 1px solid rgba(var(--st-fg-rgb), 0.12); }
+.isx-lookbtn:hover, .isx-lookbtn.on { background: rgba(var(--st-fg-rgb), 0.1); color: var(--st-text); }
+.isx-panel.has-look .isx-lookbtn { background: rgba(0,0,0,0.18); border-color: rgba(255,255,255,0.12); color: rgba(255,255,255,0.9); }
+.isx-lookmenu { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; width: 210px; padding: 6px; box-sizing: border-box;
+  border-radius: 12px; background: var(--surface, #141416); border: 1px solid rgba(var(--st-fg-rgb), 0.1);
+  box-shadow: 0 18px 40px rgba(0,0,0,0.5); animation: stFadeUp 0.12s ease both; }
+.isx-lookmenu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: none; border-radius: 8px;
+  background: transparent; cursor: pointer; font: inherit; text-align: left; color: rgba(var(--st-fg-rgb), 0.92); }
+.isx-lookmenu button:hover { background: rgba(var(--st-fg-rgb), 0.06); }
+.isx-lookmenu button.on { background: rgba(var(--st-fg-rgb), 0.08); }
+.isx-lookmenu .ck { width: 14px; display: inline-flex; flex-shrink: 0; }
+.isx-lookmenu .tx b { display: block; font-size: 13px; font-weight: 600; }
+.isx-lookmenu .tx small { display: block; font-size: 11.5px; color: rgba(var(--st-sub-rgb), 0.5); margin-top: 2px; }
 .isx-lookseg { display: inline-flex; padding: 2px; border-radius: 8px; flex-shrink: 0;
   background: rgba(var(--st-fg-rgb), 0.06); border: 1px solid rgba(var(--st-fg-rgb), 0.08); }
 .isx-lookseg button { border: none; background: transparent; cursor: pointer; font: inherit; font-size: 11px; font-weight: 700;
@@ -3841,6 +3928,8 @@ const STYLES = `
 /* An album's look: a layer under everything in the panel. */
 .isx-look { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; border-radius: inherit; }
 .isx-panel.has-look > :not(.isx-look) { position: relative; z-index: 1; }
+/* The top bar over the tracklist, so the Look menu opens on top of it. */
+.isx-panel.has-look > .isx-crumb { z-index: 5; }
 .isx-panel.has-look .isx-crumb { background: transparent; border-bottom-color: rgba(255,255,255,0.08); }
 .isx-panel.has-look .isx-foot { background: transparent; border-top-color: rgba(255,255,255,0.08); }
 .isx-panel.has-look .isx-eyebrow { color: rgba(255,255,255,0.72); }
@@ -4251,7 +4340,7 @@ const STYLES = `
   border: none; box-shadow: none; animation: none; transition: none; }
 .isx-panel.is-windowed .isx-look { clip-path: none; }
 .isx-panel.is-windowed .isx-crumb { -webkit-app-region: drag; }
-.isx-panel.is-windowed .isx-crumb button, .isx-panel.is-windowed .isx-crumb .isx-lookseg { -webkit-app-region: no-drag; }
+.isx-panel.is-windowed .isx-crumb button, .isx-panel.is-windowed .isx-crumb .isx-lookseg, .isx-panel.is-windowed .isx-crumb .isx-lookpick { -webkit-app-region: no-drag; }
 .isx-segrow { display: flex; align-items: center; min-width: 0; }
 .isx-path-bc { flex-shrink: 1; }
 .isx-path-bc b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

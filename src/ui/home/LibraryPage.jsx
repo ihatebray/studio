@@ -486,11 +486,11 @@ export default function LibraryPage({
         />
 
         {rows.length ? (
-          <div className={`sth-ltable${showDateAdded ? '' : ' no-date'}${libAzIndex ? ' has-az' : ''}`} style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+          <div className={`sth-ltable sth-songs${showDateAdded ? '' : ' no-date'}${libAzIndex ? ' has-az' : ''}`} style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
             <div className="sth-lrow sth-lrow-head">
               <div>#</div>
-              <div>Title</div>
-              <div>Artist</div>
+              <div>Title<span className="sth-narrow-only"> / Artist</span></div>
+              <div className="sth-lcol-artist">Artist</div>
               <div className="sth-lcol-album">Album</div>
               <div className="sth-lcol-date">Date Added</div>
               <div style={{ textAlign: 'center' }}>

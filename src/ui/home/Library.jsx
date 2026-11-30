@@ -390,9 +390,14 @@ export const LibRow = React.memo(function LibRow({ t, index, playing, isPlaying,
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
         <div style={{ width: 38, height: 38, borderRadius: 5, flexShrink: 0, background: art ? `url("${art}") center/cover` : 'rgba(var(--st-fg-rgb), 0.08)' }} />
-        <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 7 }}>
-          <span style={{ fontSize: 13, fontWeight: 600, color: playing ? `rgb(${acc})` : '#fff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.title}</span>
-          {t.explicit ? <ExplicitBadge /> : null}
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 7 }}>
+            <span style={{ fontSize: 13, fontWeight: 600, color: playing ? `rgb(${acc})` : '#fff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.title}</span>
+            {t.explicit ? <ExplicitBadge /> : null}
+          </div>
+          {/* The artist under the title, shown only when the list is too
+              narrow for its own Artist column (see .sth-songs in styles). */}
+          <div className="sth-lrow-sub">{t.artist}</div>
         </div>
       </div>
       {/* Artist and album are navigation, not decoration.
@@ -401,7 +406,7 @@ export const LibRow = React.memo(function LibRow({ t, index, playing, isPlaying,
           would be no route at all for anyone tabbing. stopPropagation keeps
           a click off the row's own play/select behaviour — the row still
           plays on double-click, the cell still navigates on single. */}
-      <div className="sth-lrow-dim" style={{ minWidth: 0 }}>
+      <div className="sth-lrow-dim sth-lcol-artist" style={{ minWidth: 0 }}>
         {onOpenArtist && t.artist ? (
           <button type="button" className="sth-lcell-link"
             onClick={(e) => { e.stopPropagation(); onOpenArtist(t); }}

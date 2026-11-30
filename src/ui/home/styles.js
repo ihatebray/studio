@@ -752,6 +752,18 @@ export const HOME_CSS = `
         @container (max-width: 560px) {
           .sth-ltable.no-date .sth-lrow { grid-template-columns: 44px minmax(140px, 1fr) minmax(100px, 1fr) 56px 40px; }
         }
+        /* Too narrow for an Artist column (the side panel open in a small
+           window): the artist goes under the title, as playlist pages show
+           it, and the song length comes back into view. It used to keep
+           every column and push the length out past the edge. */
+        .sth-lrow-sub, .sth-narrow-only { display: none; }
+        @container (max-width: 460px) {
+          .sth-songs .sth-lrow, .sth-songs.no-date .sth-lrow { grid-template-columns: 28px minmax(0, 1fr) 44px 24px; gap: 10px; }
+          .sth-songs .sth-lrow > .sth-lcol-artist { display: none; }
+          .sth-songs .sth-narrow-only { display: inline; }
+          .sth-songs .sth-lrow-sub { display: block; margin-top: 2px; font-size: 12.5px; color: rgba(var(--st-fg-rgb), 0.5);
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        }
         /* Right padding = row padding + the reserved scrollbar gutter. See
            the .sth-libscroll block above for why. */
         /* height: 28px, because this shares .sth-lrow with the data rows and
@@ -785,7 +797,14 @@ export const HOME_CSS = `
            centred in a taller box. */
         .sth-azrail { flex-shrink: 0; width: 16px; padding: 2px 0 6px;
           display: flex; flex-direction: column;
-          user-select: none; }
+          user-select: none; container: azrail / size; }
+        /* A short list (small window): every other letter becomes a dot, so
+           the letters stop running into each other. A dot still jumps to
+           its letter. */
+        @container azrail (max-height: 330px) {
+          .sth-azrail button:nth-child(even) { font-size: 0; }
+          .sth-azrail button:nth-child(even)::after { content: '•'; font-size: 7px; line-height: 1; }
+        }
         .sth-azrail button { flex: 1; min-height: 0; padding: 0; border: none; background: transparent;
           font-size: 8.5px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums;
           transition: color 0.1s ease, transform 0.1s ease; }
@@ -1066,6 +1085,8 @@ export const HOME_CSS = `
         .sth-npbtn.is-toggle { position: relative; color: rgba(255,255,255,0.5); }
         .sth-npbtn.is-toggle:hover { color: rgba(255,255,255,0.85); }
         .sth-npbtn.is-toggle.is-on { color: #fff; background: rgba(255,255,255,0.14); }
+        .sth-npbtn-count { position: absolute; top: 1px; right: 0; min-width: 14px; height: 14px; padding: 0 3px; box-sizing: border-box; border-radius: 7px;
+          font-size: 9px; font-weight: 800; line-height: 14px; text-align: center; background: rgb(var(--st-acc-rgb)); color: var(--st-acc-ink, #0d0f1c); }
         .sth-npbar-title { color: #fff; }
         .sth-npbar-artist { color: rgba(255,255,255,0.6); }
         .sth-npbar-from { color: rgba(255,255,255,0.45); }

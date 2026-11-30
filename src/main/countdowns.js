@@ -91,6 +91,7 @@ async function refresh(force) {
   await Promise.all([worker(), worker()]);
   if (todo.length) {
     save();
+    planNextRelease();
     const found = todo.reduce((n, f) => n + (cache[f.id]?.items?.length || 0), 0);
     console.log(`[countdowns] checked ${todo.length} followed artists, ${found} releases on the way`);
   }
@@ -136,8 +137,66 @@ export async function listCountdowns({ force = false } = {}) {
     }
     out.push(...mine);
   }
-  const at = (x) => (x.releaseAt ? Date.parse(x.releaseAt) : new Date(`${x.releaseDate}T00:00:00`).getTime());
+  const at = momentOf;
   return out.filter((x) => at(x) > Date.now() - 24 * 60 * 60 * 1000).sort((a, b) => at(a) - at(b));
+}
+
+/** When it comes out: the exact moment Spotify gave, or local midnight. */
+function momentOf(x) {
+  return x.releaseAt ? Date.parse(x.releaseAt) : new Date(`${x.releaseDate}T00:00:00`).getTime();
+}
+
+/** The release moment of a followed artist's album counting down, by its
+ *  Spotify id, or null when it isn't one. */
+export function releaseMomentFor(albumId) {
+  if (!albumId) return null;
+  const cache = load();
+  for (const [k, v] of Object.entries(cache)) {
+    if (k === '__v') continue;
+    for (const x of v?.items || []) {
+      if (x.id === albumId) {
+        const t = momentOf(x);
+        return Number.isFinite(t) ? t : null;
+      }
+    }
+  }
+  return null;
+}
+
+/* One timer, for the next album to come out. When it fires, `onRelease`
+   runs once (whatever needs refreshing then) and the one after is planned.
+   No polling: nothing runs between releases. A timer can't wait longer than
+   about 24 days, so a far-off release is planned again each day. */
+let onRelease = null;
+let releaseTimer = null;
+const RELEASE_GRACE_MS = 3000;
+function planNextRelease() {
+  clearTimeout(releaseTimer);
+  releaseTimer = null;
+  if (!onRelease) return;
+  const now = Date.now();
+  let next = Infinity;
+  for (const [k, v] of Object.entries(load())) {
+    if (k === '__v') continue;
+    for (const x of v?.items || []) {
+      const t = momentOf(x);
+      if (Number.isFinite(t) && t > now && t < next) next = t;
+    }
+  }
+  if (!Number.isFinite(next)) return;
+  const wait = Math.min(next - now + RELEASE_GRACE_MS, 24 * 60 * 60 * 1000);
+  releaseTimer = setTimeout(() => {
+    releaseTimer = null;
+    if (Date.now() >= next) { try { onRelease(); } catch (e) { console.warn('[countdowns] release refresh failed:', String(e?.message || e)); } }
+    planNextRelease();
+  }, wait);
+  if (typeof releaseTimer.unref === 'function') releaseTimer.unref();
+}
+
+/** Runs `fn` each time a followed artist's album comes out. */
+export function onCountdownRelease(fn) {
+  onRelease = fn;
+  planNextRelease();
 }
 
 export function registerCountdownsIpc(ipcMain) {

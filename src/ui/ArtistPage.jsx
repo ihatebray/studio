@@ -129,7 +129,7 @@ function PillBtn({ onClick, on = false, children }) {
       type="button" onClick={onClick}
       {...hotProps}
       style={{
-        height: 36, padding: '0 17px', borderRadius: 999, cursor: 'pointer',
+        height: 36, padding: '0 17px', borderRadius: 'var(--r-ctl-m, 10px)', cursor: 'pointer',
         font: 'inherit', fontSize: 12.5, fontWeight: 750, whiteSpace: 'nowrap',
         border: `1px solid rgba(var(--st-fg-rgb), ${on ? 0.34 : (hot ? 0.4 : 0.2)})`,
         background: on ? 'rgba(var(--st-fg-rgb), 0.13)' : (hot ? 'rgba(var(--st-fg-rgb), 0.06)' : 'transparent'),
@@ -1662,7 +1662,7 @@ export default function ArtistPage({
           display: inline-flex; align-items: center; justify-content: center; background: none; color: rgba(255,255,255,0.7);
           transition: color 0.14s ease; }
         .apx-bar-glyph:hover, .apx-bar-glyph[aria-expanded="true"] { color: #fff; }
-        .apx-bar-follow { flex-shrink: 0; height: 32px; padding: 0 15px; border-radius: 999px; cursor: pointer; background: none;
+        .apx-bar-follow { flex-shrink: 0; height: 32px; padding: 0 15px; border-radius: var(--r-ctl-m, 10px); cursor: pointer; background: none;
           border: 1px solid rgba(255,255,255,0.45); color: #fff; font: inherit; font-size: 13px; font-weight: 700; white-space: nowrap;
           transition: border-color 0.14s ease; }
         .apx-bar-follow:hover { border-color: #fff; }
@@ -1679,14 +1679,14 @@ export default function ArtistPage({
         .sth-artist:hover .sth-artist-hero-tools,
         .sth-artist-hero-tools:focus-within { opacity: 1; }
         .sth-artist-editbtn { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 12px;
-          border-radius: 999px; border: 1px solid rgba(255,255,255,0.16); background: rgba(0,0,0,0.46);
+          border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: rgba(0,0,0,0.46);
           backdrop-filter: blur(10px); color: rgba(255,255,255,0.86); font: inherit; font-size: 11.5px;
           font-weight: 700; cursor: pointer; transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease; }
         .sth-artist-editbtn:hover { background: rgba(0,0,0,0.64); color: #fff; border-color: rgba(255,255,255,0.3); }
         .sth-artist-editbtn.is-on { background: rgba(255,255,255,0.9); color: #101014; border-color: transparent; }
         .sth-artist-editbtn.is-on:hover { background: #fff; color: #101014; }
         .sth-artist-zoom { display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px;
-          border-radius: 999px; border: 1px solid rgba(255,255,255,0.16); background: rgba(0,0,0,0.46);
+          border-radius: 8px; border: 1px solid rgba(255,255,255,0.16); background: rgba(0,0,0,0.46);
           backdrop-filter: blur(10px); color: rgba(255,255,255,0.7); }
         .sth-artist-zoom input { width: 92px; accent-color: #fff; cursor: pointer; }
         @media (prefers-reduced-motion: reduce) { .sth-artist * { animation: none !important; } }

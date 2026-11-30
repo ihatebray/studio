@@ -73,13 +73,14 @@ import { registerSpotifyPlayerIpc, prepareForReload, helperSearch, helperAlbum, 
 import { registerSpotifyFeedIpc } from './spotifyFeed.js';
 import { registerSpotifyLinkIpc } from './spotifyLinks.js';
 import { registerFollowsIpc } from './follows.js';
-import { registerCountdownsIpc } from './countdowns.js';
+import { registerCountdownsIpc, releaseMomentFor, onCountdownRelease } from './countdowns.js';
+import { hasPlaceholderTitles } from '../lib/placeholderTitles.js';
 import { registerListeningIpc } from './listening.js';
 import { registerLoudnessIpc } from './loudness.js';
 import { playablePath } from './convertAudio.js';
 import { notice } from './notices.js';
 import { initUpdater } from './updater.js';
-import { saveSpotifyTrack, saveSpotifyRows, isStreamedPath, repairStreamedRows, refetchMetadata } from './spotifyLibrary.js';
+import { saveSpotifyTrack, saveSpotifyRows, isStreamedPath, repairStreamedRows, retryPlaceholderRows, refetchMetadata } from './spotifyLibrary.js';
 import {
   registerSpotifyPartnerIpc, partnerState, albumTracks as partnerAlbumTracks, searchCatalogue as partnerSearch,
   searchFast as partnerSearchFast, artistTopTracksFast, artistAlbumsFast, artistInfoFast, setDiscographySource, setPathfinderSource,
@@ -257,6 +258,16 @@ app.whenReady().then(() => {
   scheduleMetadataRepair(20_000);
   const every = setInterval(() => { if (!repairTimer) scheduleMetadataRepair(0); }, 15 * 60_000);
   if (typeof every.unref === 'function') every.unref();
+  /* The moment a followed artist's album comes out, songs saved from it
+     while it counted down (as Spotify's "Track 1", "Track 2"…) are looked up
+     and renamed. Once more two minutes later, only for any Spotify hadn't
+     filled in yet. Nothing runs between releases. */
+  onCountdownRelease(() => {
+    retryPlaceholderRows();
+    scheduleMetadataRepair(0);
+    const again = setTimeout(() => { retryPlaceholderRows(); if (!repairTimer) scheduleMetadataRepair(0); }, 2 * 60_000);
+    if (typeof again.unref === 'function') again.unref();
+  });
 });
 
 /* Metadata editor → Refetch: fresh catalogue details as pending edits. */
@@ -2735,15 +2746,18 @@ ipcMain.handle('spotify:albumTracks', async (event, albumId) => {
     return itunesGetAlbumTracks(id.slice(ITUNES_ID_PREFIX.length));
   }
   const cached = getAlbumTracksCache(id);
-  // A copy saved before its release day can't say which songs are out now.
-  if (cached && albumIsOut(cached.releaseDate)) return cached;
+  /* Until Spotify fills an album in, it lists the songs it's still hiding
+     as "Track 1", "Track 2"… A copy saved before the release moment, or one
+     still showing those, is asked for again (and replaces the old copy), so
+     the real titles show the moment Spotify has them. */
+  if (cached && albumIsSettled(id, cached, albumTracksCache[id]?.at)) return cached;
   const pre = preReleaseAlbums.get(id);
-  if (pre && Date.now() - pre.at < EMPTY_ALBUM_TTL_MS) return pre.data;
+  if (pre && !savedBeforeRelease(id, pre) && Date.now() - pre.at < EMPTY_ALBUM_TTL_MS) return pre.data;
   /* An album with no songs yet (one still counting down) is remembered for
      a while too, or every open walks all three routes again to learn the
      same nothing. */
   const empty = emptyAlbums.get(id);
-  if (empty && Date.now() - empty.at < EMPTY_ALBUM_TTL_MS) return empty.data;
+  if (empty && !savedBeforeRelease(id, empty) && Date.now() - empty.at < EMPTY_ALBUM_TTL_MS) return empty.data;
   /* With the full Spotify account connected, its token goes first — it isn't
      held to Developer Mode's quota — and the Client ID route is the fallback.
      Either way a failure in one doesn't blank the tracklist. */
@@ -2763,7 +2777,7 @@ ipcMain.handle('spotify:albumTracks', async (event, albumId) => {
       if (!data) throw e;
     }
   }
-  if (data?.tracks?.length && !albumIsOut(data.releaseDate)) {
+  if (data?.tracks?.length && !albumIsOut(id, data.releaseDate)) {
     /* Not out yet. The helper marks the songs still held back (notOut) and
        hands over the released copy of any that are already out as singles.
        Kept only briefly, since songs get revealed on the way to release
@@ -2776,21 +2790,47 @@ ipcMain.handle('spotify:albumTracks', async (event, albumId) => {
   }
   // Out: every song plays, whatever a stale flag says.
   if (data?.tracks?.some((t) => t.notOut)) data = { ...data, tracks: data.tracks.map((t) => ({ ...t, notOut: false })) };
-  if (data?.tracks?.length) setAlbumTracksCache(id, data);
-  else if (data) emptyAlbums.set(id, { at: Date.now(), data });
+  /* Out, but Spotify still has its placeholder titles up: not kept, so the
+     next look (the release-moment refresh's follow-up, or opening it again)
+     gets the real ones. */
+  if (data?.tracks?.length && albumIsSettled(id, data)) setAlbumTracksCache(id, data);
+  else if (data && !data.tracks?.length) emptyAlbums.set(id, { at: Date.now(), data });
   return data;
 });
 const EMPTY_ALBUM_TTL_MS = 10 * 60 * 1000;
 const emptyAlbums = new Map();
 const preReleaseAlbums = new Map();
-/** Out for certain: a full release date that has come, or a year gone by.
+/** When an album comes out for you: the exact moment its countdown gave,
+ *  else midnight of its release day where you are, which is when Spotify
+ *  puts it out. (By UTC's date it read as out from the evening before in
+ *  the Americas, while Spotify still had its songs hidden.) */
+function releaseAt(id, date) {
+  const exact = releaseMomentFor(id);
+  if (exact != null) return exact;
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(date || ''));
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() : null;
+}
+/** Out for certain: its release moment has come, or a year gone by.
  *  Anything less sure (a date ahead, just a year, no date) keeps the
  *  helper's per-song notOut marks and is checked again in 10 minutes. */
-function albumIsOut(date) {
+function albumIsOut(id, date) {
+  const at = releaseAt(id, date);
+  if (at != null) return Date.now() >= at;
   const d = String(date || '');
-  const today = new Date().toISOString().slice(0, 10);
-  if (/^\d{4}-\d{2}-\d{2}/.test(d)) return d.slice(0, 10) <= today;
-  return /^\d{4}/.test(d) && d.slice(0, 4) < today.slice(0, 4);
+  return /^\d{4}/.test(d) && Number(d.slice(0, 4)) < new Date().getFullYear();
+}
+/** A cache entry from before the album came out, now that it has. */
+function savedBeforeRelease(id, entry) {
+  const at = releaseAt(id, entry?.data?.releaseDate);
+  return at != null && Date.now() >= at && Number(entry.at) < at;
+}
+/** A tracklist that can be kept for the month: out, saved after it came
+ *  out, and with every title filled in. */
+function albumIsSettled(id, data, savedAt = Date.now()) {
+  if (!data?.tracks?.length || hasPlaceholderTitles(data.tracks)) return false;
+  if (!albumIsOut(id, data.releaseDate)) return false;
+  const at = releaseAt(id, data.releaseDate);
+  return at == null || Number(savedAt) >= at;
 }
 
 

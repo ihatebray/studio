@@ -78,19 +78,37 @@ function initials(name) {
 
 /* Brief, Library pages → Artists: a tile grid matching Albums. Circular
    artwork at 148px (artwork stays circular because it's a portrait, not a
-   control), the name, and one metadata line: "9 songs · 108 plays". The
+   control), the name, and one metadata line: "9 songs · 108 plays" (the
+   plays left off until there are some). The
    mini-bars are gone — they were too small to encode anything, and several
    looked identical despite counts of 42 and 153. */
 /* Memoized, with handlers that take the artist, so hovering or sorting
    re-renders only the tiles whose data changed. */
+/** No photo: the cover of the album you have the most of theirs from, so
+ *  the grid stays something to scan instead of a wall of gray initials. */
+function coverFor(artist) {
+  const by = new Map();
+  for (const t of artist.tracks || []) {
+    if (!t?.coverArt) continue;
+    const k = t.album || t.coverArt;
+    const cur = by.get(k) || { art: t.coverArt, n: 0 };
+    cur.n += 1;
+    by.set(k, cur);
+  }
+  let best = null;
+  for (const v of by.values()) if (!best || v.n > best.n) best = v;
+  return best?.art || null;
+}
+
 const ArtistTile = React.memo(function ArtistTile({ artist, portrait, plays, onOpen, onPlay, onMenu }) {
   const n = artist.tracks.length;
   const open = () => onOpen?.(artist.key);
+  const cover = portrait ? null : coverFor(artist);
   return (
     <div className="stag-tile" onContextMenu={onMenu ? (e) => onMenu(e, artist, portrait) : undefined}>
       <button type="button" className="stag-art" onClick={open} aria-label={`Open ${artist.name}`}>
-        {portrait ? (
-          <img src={portrait} alt="" loading="lazy" decoding="async" draggable={false} />
+        {portrait || cover ? (
+          <img src={portrait || cover} alt="" loading="lazy" decoding="async" draggable={false} />
         ) : (
           <span className="stag-mono">{initials(artist.name)}</span>
         )}
@@ -99,7 +117,8 @@ const ArtistTile = React.memo(function ArtistTile({ artist, portrait, plays, onO
         </span>
       </button>
       <button type="button" className="stag-name" onClick={open}>{artist.name}</button>
-      <div className="stag-meta st-num">{n} song{n === 1 ? '' : 's'} · {plays} play{plays === 1 ? '' : 's'}</div>
+      {/* Plays only once there are some: a grid of "0 plays" said nothing. */}
+      <div className="stag-meta st-num">{n} song{n === 1 ? '' : 's'}{plays > 0 ? ` · ${plays} play${plays === 1 ? '' : 's'}` : ''}</div>
     </div>
   );
 });

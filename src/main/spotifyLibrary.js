@@ -16,6 +16,7 @@ import { spotifyCredentialsConfigured, spotifyGetTrack, spotifySearchTracks } fr
 import { itunesCrossCheck } from './itunesClient.js';
 import { helperTracks } from './spotifyPlayer.js';
 import { upsertTracks, idsForFilePaths, loadAllTracks } from './libraryDb.js';
+import { isPlaceholderTitle } from '../lib/placeholderTitles.js';
 
 const SPOTIFY_PATH_PREFIX = 'spotify:track:';
 
@@ -210,8 +211,17 @@ let repairing = false;
    next launch instead of costing lookups on every pass. */
 const tried = new Set();
 
+/* Or saved from an album still counting down, under one of Spotify's
+   stand-in titles ("Track 3"): renamed once the album is out. */
 const needsRepair = (t) => isStreamedPath(t.filePath)
-  && (blank(t.album) || !t.coverArt || !(t.duration > 0));
+  && (blank(t.album) || !t.coverArt || !(t.duration > 0) || isPlaceholderTitle(t.title));
+
+/** An album just came out: its songs saved as "Track N" get looked at again
+ *  this session, on the next repair pass. */
+export function retryPlaceholderRows() {
+  for (const id of [...tried]) if (placeholderIds.has(id)) tried.delete(id);
+}
+const placeholderIds = new Set();
 
 /** Returns how many rows were fixed. `onFixed` runs once if any were. */
 export async function repairStreamedRows({ onFixed } = {}) {
@@ -223,6 +233,30 @@ export async function repairStreamedRows({ onFixed } = {}) {
     for (const t of todo) {
       tried.add(t.id);
       const id = t.filePath.slice(SPOTIFY_PATH_PREFIX.length);
+      if (isPlaceholderTitle(t.title)) {
+        placeholderIds.add(t.id);
+        // Fresh from Spotify: the row's own "Track N" mustn't be kept as the answer.
+        const m = await describe(id, {});
+        if (!blank(m.title) && !isPlaceholderTitle(m.title)) {
+          const art = t.coverArt || m.albumArtUrl || null;
+          const res = await upsertTracks([{
+            id: t.id, filePath: t.filePath,
+            title: String(m.title),
+            artist: blank(t.artist) ? String(m.artists || '') : t.artist,
+            album: blank(t.album) ? String(m.album || 'Unknown Album') : t.album,
+            duration: Number(m.durationMs) > 0 ? Number(m.durationMs) / 1000 : t.duration,
+            coverArt: art, coverArtUrl: art,
+            trackNumber: m.trackNumber ?? t.trackNumber ?? null,
+            discNumber: m.discNumber ?? t.discNumber ?? null,
+            year: t.year ?? (Number(String(m.releaseDate || '').slice(0, 4)) || null),
+            genre: t.genre || m.genre || '',
+            explicit: typeof m.explicit === 'boolean' ? m.explicit : (t.explicit == null ? null : !!t.explicit),
+          }]);
+          if (res.ok) { fixed += 1; placeholderIds.delete(t.id); }
+        }
+        await new Promise((r) => setTimeout(r, REPAIR_SPACING_MS));
+        continue;
+      }
       const m = await describe(id, {
         title: t.title, artists: t.artist, album: t.album,
         albumArtUrl: t.coverArt, durationMs: t.duration > 0 ? Math.round(t.duration * 1000) : 0,

@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ListenAlongIcon } from '../ListenAlong.jsx';
 import { createPortal } from 'react-dom';
 import { readableAccent } from '../../lib/coverTheme.js';
 import { HeartBurst, heartAnim, useFavBurst } from './HeartBurst.jsx';
@@ -753,7 +754,7 @@ const INFO_CSS = `
 .ni-ban h3 { margin: 2px 0 1px; font-size: 22px; font-weight: 800; letter-spacing: -0.01em; color: #fff; line-height: 1.15;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ni-ban .s { font-size: 12px; color: rgba(255,255,255,0.78); }
-.ni-fol { position: absolute; right: 10px; top: 10px; z-index: 1; height: 28px; padding: 0 12px; border-radius: 999px; border: none; cursor: pointer;
+.ni-fol { position: absolute; right: 10px; top: 10px; z-index: 1; height: 28px; padding: 0 12px; border-radius: 8px; border: none; cursor: pointer;
   font: inherit; font-size: 12px; font-weight: 800; background: rgba(0,0,0,0.38); color: #fff; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.35);
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: background .14s ease; }
 .ni-fol:hover { background: rgba(0,0,0,0.55); }
@@ -1331,7 +1332,7 @@ export function NowPlayingBar(props) {
   return props.track ? <NowPlayingBarBody {...props} /> : null;
 }
 
-function NowPlayingBarBody({ track, isPlaying, art, accent, immersePalette = null, onZoomCover, onCopyLink, copyBusy = false, onTogglePlay, onPrev, onNext, volume = 1, onSetVolume, gainBoost = 1, onSetGainBoost, getGainReduction = null, animatedBg = false, solidWash = null, onSeek, onFullscreen, onToggleQueue, queueOpen = false, onToggleLyrics, lyricsOpen = false, onToggleFavorite, onAddToPlaylist, onMore, onOpenArtist, from = null, fromLayout = 'artist', onOpenFrom = null, savedTrack = null, onSaveToLibrary = null, saveBusy = false, saveFailed = false, compact = false, shuffleOn = false, repeat = 'off', onToggleShuffle, onToggleRepeat, onHoverChange = null, splash = null }) {
+function NowPlayingBarBody({ track, isPlaying, art, accent, immersePalette = null, onZoomCover, onCopyLink, copyBusy = false, onTogglePlay, onPrev, onNext, volume = 1, onSetVolume, gainBoost = 1, onSetGainBoost, getGainReduction = null, animatedBg = false, solidWash = null, onSeek, onFullscreen, onToggleQueue, queueOpen = false, onToggleLyrics, lyricsOpen = false, onToggleFavorite, onAddToPlaylist, onMore, onOpenArtist, from = null, fromLayout = 'artist', onOpenFrom = null, savedTrack = null, onSaveToLibrary = null, saveBusy = false, saveFailed = false, compact = false, shuffleOn = false, repeat = 'off', onToggleShuffle, onToggleRepeat, onHoverChange = null, splash = null, onListenAlong = null, listenCount = 0 }) {
   const currentTime = usePlaybackTime();
   /* 0.82 / 0.45, not 0.55 / 0.22. These feed AnimatedGradientBg's mid and
      wash stops; at the old values the gradient started dark before anything
@@ -1557,6 +1558,13 @@ function NowPlayingBarBody({ track, isPlaying, art, accent, immersePalette = nul
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" />
                 </svg>
+              </button>
+            ) : null}
+            {onListenAlong ? (
+              <button type="button" className={`sth-npbtn is-toggle${listenCount ? ' is-on' : ''}`} style={{ position: 'relative' }} onClick={(e) => onListenAlong(e)}
+                title={listenCount ? `Listen Along · ${listenCount} listening` : 'Listen Along'} aria-label="Listen Along" aria-pressed={!!listenCount}>
+                <ListenAlongIcon />
+                {listenCount ? <span className="sth-npbtn-count">{listenCount}</span> : null}
               </button>
             ) : null}
             {onMore ? (

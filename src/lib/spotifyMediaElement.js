@@ -71,6 +71,8 @@ export function preloadStreamed(track) {
 }
 
 const TICK_MS = 250;
+/** How long a song the helper stopped on its own waits for it to reconnect. */
+const RECONNECT_WAIT_MS = 45_000;
 /** Seconds the clock takes to ease onto a position report. */
 const EASE_S = 1;
 /* Retries after a throttled refusal, as Sonora: 2, 4, 8, 16, 30, 30 s, then
@@ -99,6 +101,27 @@ export class SpotifyMediaElement extends EventTarget {
     this._retry = null;      // pending retry after one
     this._send = null;       // load held back by the skip debounce / cooldown
     this._off = api?.onSpotifyPlayerEvent?.((ev) => this._onEvent(ev)) || null;
+    this._speed = 1;
+    this._heard = null;      // { pos (s), at (epoch ms) }: the last report, unsmoothed
+  }
+
+  /* ---- listen along ---------------------------------------------------
+     currentTime is smoothed for the lyrics and the progress bar. Keeping in
+     time with other people needs the unsmoothed truth: where the helper
+     last said the audio you hear was, carried forward to now. */
+  truePosition() {
+    if (!this._running || !this._heard) return this.currentTime;
+    return this._heard.pos + ((Date.now() - this._heard.at) / 1000) * this._speed;
+  }
+
+  get playbackRate() { return this._speed; }
+  set playbackRate(v) {
+    const n = Math.max(0.95, Math.min(1.05, Number(v) || 1));
+    if (Math.abs(n - this._speed) < 0.0001) return;
+    // Carry the reading to now at the old speed, then run on at the new one.
+    if (this._heard && this._running) this._heard = { pos: this.truePosition(), at: Date.now() };
+    this._speed = n;
+    this.api?.spotifyPlayerSpeed?.(n)?.catch?.(() => {});
   }
 
   /* ---- HTMLMediaElement surface ------------------------------------- */
@@ -254,6 +277,9 @@ export class SpotifyMediaElement extends EventTarget {
   /* ---- helper events -------------------------------------------------- */
 
   _onEvent(ev) {
+    // A helper from before listen along doesn't know the speed command; its
+    // complaint isn't a playback problem.
+    if (ev?.event === 'error' && /unknown variant `speed`/.test(String(ev.message || ''))) return;
     if (!ev || ev.event === 'status') {
       // The helper failed to start or sign in while we're trying to play.
       if (ev?.status === 'error' && this.id && !this._paused) this._fail(ev.error?.message);
@@ -290,6 +316,9 @@ export class SpotifyMediaElement extends EventTarget {
        behind other messages on its way here (the main process busy with a
        scan, say), and read as current it set the clock back by that much. */
     const age = typeof ev.atMs === 'number' ? Math.min(2, Math.max(0, (Date.now() - ev.atMs) / 1000)) : 0;
+    if (pos != null && (ev.event === 'playing' || ev.event === 'position' || ev.event === 'seeked' || ev.event === 'paused')) {
+      this._heard = { pos, at: typeof ev.atMs === 'number' ? ev.atMs : Date.now() };
+    }
     switch (ev.event) {
       case 'track':
         if (ev.durationMs > 0 && !(Math.abs(ev.durationMs / 1000 - this._duration) < 1)) {
@@ -360,13 +389,27 @@ export class SpotifyMediaElement extends EventTarget {
         this._emit('ended');
         return;
       case 'stopped':
-        // Only surprising stops matter (helper restarted, signed out); ours
-        // come from unload() after the id is already cleared.
+        /* Only surprising stops get here (ours come from unload() after the
+           id is already cleared): the helper let a stale Spotify connection
+           go, or restarted. Either way it signs in again and sends
+           'reconnected', which picks the song up where it was. Until then
+           this is a wait, not a pause. Taken as a pause, the reconnect found
+           the song paused and left it, which is what stopped the music
+           partway through a playlist. If the helper can't sign in it says
+           so ('status' error, handled above); failing that, it becomes a
+           real pause after a while, so it never looks stuck playing. */
         this._freeze();
         this._stopTick();
         this._running = false;
         this._pending = { positionMs: Math.round(this._pos * 1000) };
-        if (!this._paused) { this._paused = true; this._emit('pause'); }
+        if (!this._paused) {
+          this._emit('waiting');
+          clearTimeout(this._retry);
+          this._retry = setTimeout(() => {
+            this._retry = null;
+            if (this.id && !this._paused && this._pending) { this._paused = true; this._emit('pause'); }
+          }, RECONNECT_WAIT_MS);
+        }
         return;
       case 'unavailable':
         this._unavailable(ev);

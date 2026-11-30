@@ -20,6 +20,7 @@
 //!   {"cmd":"seek","positionMs":12345}
 //!   {"cmd":"volume","value":0.8}              0.0 – 1.0
 //!   {"cmd":"boost","value":2.0}               1.0 – 16.0, gain past full volume (limited)
+//!   {"cmd":"speed","value":1.002}             0.95 – 1.05, listen along keeping in time
 //!   {"cmd":"leveling","on":true,"pregainDb":0}
 //!                                             Volume Normalization: loud songs turned down to
 //!                                             Spotify's level plus pregain (from the next load)
@@ -118,6 +119,7 @@ enum Command {
     Seek { #[serde(rename = "positionMs")] position_ms: u32 },
     Volume { value: f64 },
     Boost { value: f64 },
+    Speed { value: f64 },
     Leveling {
         on: bool,
         #[serde(default, rename = "pregainDb")]
@@ -312,6 +314,7 @@ async fn main() {
     // Kept across re-sign-ins, so a new engine starts at the current volume.
     let mut volume: f32 = 1.0;
     let mut boost: f32 = 1.0;
+    let mut speed: f32 = 1.0;
     let mut leveling: Option<f64> = None;
     let mut equalizer: Option<eq::Settings> = None;
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
@@ -378,6 +381,7 @@ async fn main() {
                             "country": session.country(),
                             "account": account,
                         }));
+                        e.cue.set_speed(speed);
                         engine = Some(e);
                     }
                     Err((kind, message)) => {
@@ -395,6 +399,12 @@ async fn main() {
                 boost = output::clamp_boost(value as f32);
                 if let Some(e) = engine.as_ref() {
                     e.cue.set_boost(boost);
+                }
+            }
+            Command::Speed { value } => {
+                speed = value as f32;
+                if let Some(e) = engine.as_ref() {
+                    e.cue.set_speed(speed);
                 }
             }
             Command::Leveling { on, pregain_db } => {
@@ -460,7 +470,7 @@ async fn main() {
                         e.cue.clear(None);
                         e.player.seek(position_ms);
                     }
-                    Command::Auth { .. } | Command::Volume { .. } | Command::Boost { .. } | Command::Leveling { .. } | Command::Eq { .. } | Command::Quit => {
+                    Command::Auth { .. } | Command::Volume { .. } | Command::Boost { .. } | Command::Speed { .. } | Command::Leveling { .. } | Command::Eq { .. } | Command::Quit => {
                         unreachable!()
                     }
                 }

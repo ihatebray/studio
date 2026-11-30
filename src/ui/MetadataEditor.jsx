@@ -442,7 +442,7 @@ function MetadataEditor({ track, onSave, onClose, accent }) {
               <button type="button" onClick={() => setCoverMode((m) => m === 'url' ? 'preview' : 'url')}
                 title="Paste an image URL"
                 style={{
-                  padding: '4px 10px', borderRadius: 999,
+                  padding: '4px 10px', borderRadius: 8,
                   border: coverMode === 'url' ? `1px solid rgba(${accent},0.5)` : '1px solid rgba(255,255,255,0.12)',
                   background: coverMode === 'url' ? `rgba(${accent},0.2)` : 'rgba(255,255,255,0.03)',
                   color: coverMode === 'url' ? '#fff' : 'rgba(255,255,255,0.6)',
@@ -455,7 +455,7 @@ function MetadataEditor({ track, onSave, onClose, accent }) {
                 <button type="button" onClick={handleRemoveCover}
                   title="Remove cover art"
                   style={{
-                    padding: '4px 10px', borderRadius: 999,
+                    padding: '4px 10px', borderRadius: 8,
                     border: '1px solid rgba(255,255,255,0.12)',
                     background: 'rgba(255,255,255,0.03)',
                     color: 'rgba(255,255,255,0.55)',
