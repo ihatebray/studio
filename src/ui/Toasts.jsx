@@ -18,6 +18,7 @@ import React, {
   createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore,
 } from 'react';
 import { useHot } from './hover.js';
+import { Floating, useDismiss } from './home/SettingsKit.jsx';
 
 const DEFAULT_DURATION_MS = 5000;
 const MAX_VISIBLE_TOASTS = 4;
@@ -601,16 +602,9 @@ export function ToastPositionPicker() {
   const pushToast = useToast();
   const [open, setOpen] = useState(false);
   const wrap = useRef(null);
+  const pop = useRef(null);
   const current = TOAST_POSITIONS.find((p) => p.id === position) || TOAST_POSITIONS[0];
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const onDoc = (e) => { if (wrap.current && !wrap.current.contains(e.target)) setOpen(false); };
-    const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
-    document.addEventListener('mousedown', onDoc);
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey); };
-  }, [open]);
+  useDismiss(open, setOpen, wrap, pop);
 
   const pick = (id) => {
     setToastPosition(id);
@@ -624,7 +618,7 @@ export function ToastPositionPicker() {
       <button type="button" onClick={() => setOpen((o) => !o)} aria-haspopup="listbox" aria-expanded={open}
         aria-label={`Notification position: ${current.name}`}
         style={{
-          display: 'flex', alignItems: 'center', gap: 10, height: 40, padding: '0 12px 0 6px', minWidth: 210,
+          display: 'flex', alignItems: 'center', gap: 9, height: 32, padding: '0 11px 0 5px', minWidth: 170,
           borderRadius: 8, border: 'none', cursor: 'pointer', font: 'inherit', fontSize: 13, fontWeight: 600,
           background: 'rgba(var(--st-fg-rgb), 0.08)', color: 'var(--st-text)',
         }}>
@@ -632,8 +626,7 @@ export function ToastPositionPicker() {
         <span style={{ flex: 1, textAlign: 'left' }}>{current.name}</span>
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
       </button>
-      {open ? (
-        <div role="listbox" aria-label="Notification position" className="sth-libsortmenu" style={{ left: 0, right: 'auto', minWidth: 300 }}>
+      <Floating open={open} anchorRef={wrap} popRef={pop} role="listbox" label="Notification position" className="sth-libsortmenu" minWidth={300} maxHeight={460}>
           {TOAST_POSITIONS.map((p) => (
             <button key={p.id} type="button" role="option" aria-selected={p.id === position}
               className={`sth-libsortitem${p.id === position ? ' is-on' : ''}`}
@@ -646,8 +639,7 @@ export function ToastPositionPicker() {
               </span>
             </button>
           ))}
-        </div>
-      ) : null}
+      </Floating>
     </div>
   );
 }

@@ -21,6 +21,7 @@ import { LevelSource, shapeFor, SHAPE_SLOTS } from '../lib/vizLevels.js';
 import { VIZ_STYLES, SOFT_EDGE, drawViz, stillMoving, demoSource } from '../lib/compactVizStyles.js';
 import { spotifyIdOf } from '../lib/spotifyMediaElement.js';
 import { usePlaybackTime } from '../lib/playbackClock.js';
+import { Floating, useDismiss } from './home/SettingsKit.jsx';
 
 export const CompactVizContext = createContext(null);
 export const COMPACT_VIZ_KEY = 'studio:compactViz';
@@ -298,37 +299,30 @@ export function CompactVizPicker({ value, onPick, palette, accent, coverColours 
   const [open, setOpen] = useState(false);
   const [hover, setHover] = useState(null);
   const wrap = useRef(null);
+  const pop = useRef(null);
   const pal = useMemo(() => vizPalette(palette, accent, coverColours), [palette, accent, coverColours]);
   const options = useMemo(() => [{ id: 'off', name: 'Off', note: 'Leave the space empty' }, ...VIZ_STYLES], []);
   const current = options.find((o) => o.id === value) || options[0];
   const shown = open && hover ? hover : current.id;
 
-  useEffect(() => {
-    if (!open) return undefined;
-    const onDoc = (e) => { if (wrap.current && !wrap.current.contains(e.target)) setOpen(false); };
-    const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
-    document.addEventListener('mousedown', onDoc);
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey); };
-  }, [open]);
+  useDismiss(open, setOpen, wrap, pop);
   useEffect(() => { if (!open) setHover(null); }, [open]);
 
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', flexWrap: 'wrap' }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', flexWrap: 'wrap', flexDirection: 'row-reverse' }}>
       <div ref={wrap} style={{ position: 'relative', flexShrink: 0 }}>
         <button type="button" onClick={() => setOpen((o) => !o)} aria-haspopup="listbox" aria-expanded={open}
           aria-label={`Compact bar visualizer: ${current.name}`}
           style={{
-            display: 'flex', alignItems: 'center', gap: 10, height: 34, padding: '0 12px', minWidth: 180,
+            display: 'flex', alignItems: 'center', gap: 9, height: 32, padding: '0 11px 0 12px', minWidth: 130,
             borderRadius: 8, border: 'none', cursor: 'pointer', font: 'inherit', fontSize: 13, fontWeight: 600,
             background: 'rgba(var(--st-fg-rgb), 0.08)', color: 'var(--st-text)',
           }}>
           <span style={{ flex: 1, textAlign: 'left' }}>{current.name}</span>
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
         </button>
-        {open ? (
-          <div role="listbox" aria-label="Compact bar visualizer" className="sth-libsortmenu"
-            style={{ left: 0, right: 'auto', minWidth: 250 }} onMouseLeave={() => setHover(null)}>
+        <Floating open={open} anchorRef={wrap} popRef={pop} role="listbox" label="Compact bar visualizer" className="sth-libsortmenu"
+          minWidth={250} maxHeight={460} onMouseLeave={() => setHover(null)}>
             {options.map((o) => (
               <button key={o.id} type="button" role="option" aria-selected={o.id === value}
                 className={`sth-libsortitem${o.id === value ? ' is-on' : ''}`}
@@ -340,11 +334,10 @@ export function CompactVizPicker({ value, onPick, palette, accent, coverColours 
                 </span>
               </button>
             ))}
-          </div>
-        ) : null}
+        </Floating>
       </div>
       <span style={{
-        flex: 1, minWidth: 200, height: 34, borderRadius: 8, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center',
+        flex: 1, minWidth: 160, height: 32, borderRadius: 8, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center',
         background: 'rgba(var(--st-acc-rgb), 0.32)',
       }}>
         <Preview style={shown} palette={pal} />

@@ -8,6 +8,46 @@
 
 export const CHANGELOG = [
   {
+    version: '0.1.5',
+    date: '2026-12-08',
+    sections: [
+      {
+        heading: 'New',
+        items: [
+          { lead: 'Soloist', text: 'If Spotify won’t let Studio play songs on your account, Studio now plays them through Soloist, Spotify’s own player.', sub: [
+            'A short guide opens the first time Spotify refuses a song. It shows where to make your Soloist key, downloads Soloist from Spotify, and has you pick Studio once in a Spotify app.',
+            'Studio starts Soloist when it opens, closes it when you quit, and keeps it up to date by itself.',
+            'Soloist accounts get Spotify Quality in Settings under Playback, up to Lossless.',
+            'Autoplay is in Settings under Playback too. It follows Spotify’s own Autoplay setting, so if you don’t like Autoplay, turn it off in your Spotify settings in the Spotify app or web player.',
+            'Switch between Studio’s player and Soloist any time in Settings under Playback, Spotify Player. The song keeps playing from the same spot.',
+            'Your key, Restart and Remove are in Settings under Accounts.',
+          ] },
+        ],
+      },
+      {
+        heading: 'Changed',
+        items: [
+          { lead: 'Settings', text: 'Settings has been redesigned. Six sections down the side (Look, Playback, Library, Social, Accounts and About), and inside each one, settings in tidy groups with one control per row.', sub: [
+            'Find a Setting at the top finds any setting by name and takes you straight to it.',
+            'Pick a theme in one click: Cover Colors, Dark, Immerse, or Custom. Custom’s Fine-Tune opens right below it to choose the color behind each part of the app.',
+            'Longer choices are drop-down menus, and what each group does is said once, under it.',
+            'Settings that came in pairs are one row now: Volume Normalization and its level, Playing From and where it shows, Rich Presence and hiding it while paused, and copied Spotify links and their card.',
+            'Font is one row. Its menu shows every font in its own face, with a search and Add Font Files.',
+            'Accounts are one row each, with what they need right there. Developer Keys sit in Spotify’s group, open.',
+            'The Date Added and Plays columns are check boxes under Library, and Compact Mode’s options sit right under Window Layout while Compact is on.',
+            'Active Tab Marker is gone. The sidebar marks your tab the same way for everyone.',
+          ] },
+        ],
+      },
+      {
+        heading: 'Fixed',
+        items: [
+          'Fixed Settings showing “Signed In” instead of your Spotify account when Spotify was busy as you signed in. Studio now shows your name, your plan and your profile picture, and fills them in by itself if they’re missing.',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.1.4',
     date: '2026-12-08',
     sections: [

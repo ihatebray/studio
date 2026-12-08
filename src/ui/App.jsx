@@ -21,6 +21,7 @@ import { useFileDrop, DropOverlay } from './ImportDropZone.jsx';
 import WindowControls from './WindowControls.jsx';
 import Changelog from './Changelog.jsx';
 import Trailer, { TRAILER_VERSION } from './Trailer.jsx';
+import SoloistSetup from './soloist/SoloistSetup.jsx';
 import { changelogSince } from '../changelog.js';
 import { inSession, isHost, listenState, onListen, clearListenError, sessionPlay, sessionPause, sessionNext, sessionPrev, sessionSeek, sessionAdd, sessionSeed } from '../lib/listenAlong.js';
 import { publishNow, publicArt, useRelayDiscordId } from '../lib/social.js';
@@ -163,6 +164,11 @@ export default function App() {
      launch after updating to it (not on later updates, and not on a fresh
      install, which goes through setup instead). */
   const [trailerOpen, setTrailerOpen] = useState(false);
+  /* Soloist setup: opens by itself the first time Spotify refuses the
+     built-in player this session (later refusals offer it on the toast),
+     and on a Soloist problem once it's in use. */
+  const [soloistOpen, setSoloistOpen] = useState(false);
+  const soloistOfferedRef = useRef(false);
 
   useEffect(() => {
     const api = typeof window !== 'undefined' ? window.electronAPI : null;
@@ -1308,6 +1314,32 @@ export default function App() {
     let lastMsg = '';
     let lastAt = 0;
     const onError = (e) => {
+      if (e?.code === 'denied') {
+        const api = window.electronAPI;
+        try { localStorage.setItem('studio:spotifyRefusedAt', String(Date.now())); } catch { /* ignore */ }
+        Promise.resolve(api?.soloistState?.()).then((st) => {
+          if (!st?.supported || st.active) {
+            pushToast({ message: e.message, detail: e?.detail || '', source: 'Playback', kind: 'error' });
+            return;
+          }
+          // Soloist is set up but switched off: one click switches to it.
+          if (st.hasKey && st.installed && st.paired) {
+            pushToast({
+              message: 'Spotify won’t play here yet', source: 'Playback', kind: 'error',
+              detail: 'Spotify isn’t letting Studio’s player play songs on this account right now. Soloist is set up and can play them.',
+              action: { label: 'Use Soloist', onClick: () => { api?.soloistActivate?.(); } },
+            });
+            return;
+          }
+          if (!soloistOfferedRef.current) { soloistOfferedRef.current = true; setSoloistOpen(true); return; }
+          pushToast({
+            message: 'Spotify won’t play here yet', source: 'Playback', kind: 'error',
+            detail: 'Spotify isn’t letting Studio’s built-in player play songs on this account. Soloist, Spotify’s own player, fixes it.',
+            action: { label: 'Set Up Soloist', onClick: () => setSoloistOpen(true) },
+          });
+        }).catch(() => {});
+        return;
+      }
       const msg = e?.message || 'Spotify playback failed.';
       const now = Date.now();
       if (msg !== lastMsg || now - lastAt > 5000) {
@@ -1335,6 +1367,62 @@ export default function App() {
       sp.removeEventListener('playing', onPlaying);
     };
   }, [pushToast]);
+
+  /* Switching between Soloist and Studio's own player (Settings, Playback,
+     or finishing Soloist's setup): the song playing moves across, at the
+     same spot, still playing if it was. */
+  useEffect(() => {
+    const api = window.electronAPI;
+    if (!api?.onSoloistState) return undefined;
+    let active = null;
+    api.soloistState?.().then((st) => { if (active === null) active = !!st?.active; }).catch(() => {});
+    return api.onSoloistState((st) => {
+      const now = !!st?.active;
+      if (active === null) { active = now; return; }
+      if (now === active) return;
+      active = now;
+      const sp = spotifyElRef.current;
+      if (!sp?.id || audioRef.current !== sp || inSession()) return;
+      sp.reloadAt(Math.round((sp.currentTime || 0) * 1000), !sp.paused);
+    });
+  }, []);
+
+  /* Soloist with Autoplay on: when Studio's queue runs out, Spotify picks
+     the next song. Studio plays its own next song if it has one (repeat,
+     a file after a Spotify song), or takes Spotify's into the queue so the
+     player bar, lyrics and history follow it. */
+  const peekNextRef = useRef(null);
+  peekNextRef.current = peekNext;
+  useEffect(() => window.electronAPI?.onSpotifyPlayerEvent?.((ev) => {
+    if (ev?.event !== 'autoplay' || !ev.id) return;
+    const sp = spotifyElRef.current;
+    if (!sp || audioRef.current !== sp) return;
+    if (inSession() || peekNextRef.current?.()) {
+      // Studio's song ends here as usual, and its next one takes over.
+      sp._onEvent({ event: 'ended', id: ev.endedId });
+      return;
+    }
+    (async () => {
+      const t = await window.electronAPI?.soloistTrack?.(ev.id)?.catch?.(() => null);
+      if (spotifyElRef.current?.id !== ev.endedId && spotifyElRef.current?.id) return; // moved on meanwhile
+      const row = {
+        id: `spotify:track:${ev.id}`,
+        filePath: `spotify:track:${ev.id}`,
+        title: t?.title || 'Spotify Autoplay',
+        artist: t?.artists || '',
+        album: t?.album || '',
+        coverArt: t?.albumArtUrl || null,
+        duration: (Number(t?.durationMs) || 0) / 1000,
+        explicit: !!t?.explicit,
+        trackNumber: t?.trackNumber || null,
+        streamOnly: true,
+        autoplay: true,
+      };
+      const at = queueRef.current.length;
+      setQueue((prev) => [...prev, row]);
+      setCurrentIndex(at);
+    })();
+  }), []);
 
   useEffect(() => {
     const els = [audioRef.current, inactiveAudioRef.current, spotifyElRef.current].filter(Boolean);
@@ -3084,6 +3172,16 @@ export default function App() {
           app-shell notification path. Pinned to bottom-right above the
           player chrome. */}
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      <SoloistSetup
+        open={soloistOpen}
+        onOpen={() => setSoloistOpen(true)}
+        onClose={() => setSoloistOpen(false)}
+        onPlay={() => {
+          // Pick up the song Spotify refused, now through Soloist.
+          const sp = spotifyElRef.current;
+          if (sp?.id && audioRef.current === sp) sp.play();
+        }}
+      />
       {trailerOpen ? <Trailer onDone={() => { setTrailerOpen(false); setWhatsNewOpen(true); }} /> : null}
       {/* What's new: shown once after each update. */}
       {whatsNewOpen && whatsNewData ? (

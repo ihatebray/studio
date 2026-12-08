@@ -200,6 +200,23 @@ export class SpotifyMediaElement extends EventTarget {
 
   load() { /* HTMLMediaElement.load(): staging happens in loadTrack */ }
 
+  /** The song moves to the other Spotify player (Soloist or the built-in
+   *  one): load it again there, at the same spot, playing if it was. */
+  reloadAt(positionMs, play) {
+    if (!this.id) return;
+    this._cancelTimers();
+    this._freeze();
+    this._stopTick();
+    this._running = false;
+    this._throttles = 0;
+    preloaded = null;
+    loadInFlight = false;
+    this._pending = { positionMs: Math.max(0, Math.round(positionMs || 0)) };
+    this._setPos(this._pending.positionMs / 1000);
+    if (play) { this._paused = true; this.play(); }
+    else if (!this._paused) { this._paused = true; this._emit('pause'); }
+  }
+
   play() {
     if (!this.id) return Promise.resolve();
     const wasPaused = this._paused;
@@ -233,7 +250,10 @@ export class SpotifyMediaElement extends EventTarget {
     // fresh load carries the current volume ahead of it.
     this.api?.spotifyPlayerVolume?.(this._volume)?.catch?.(() => {});
     loadInFlight = true;
-    return this._call(() => this.api.spotifyPlayerLoad(this.id, { play: true, positionMs, cut }));
+    /* The length rides along: Soloist (for accounts that play through it)
+       uses it to know when a song is about to end. */
+    const durationMs = Number.isFinite(this._duration) && this._duration > 0 ? Math.round(this._duration * 1000) : 0;
+    return this._call(() => this.api.spotifyPlayerLoad(this.id, { play: true, positionMs, cut, durationMs }));
   }
 
   _cancelTimers() {

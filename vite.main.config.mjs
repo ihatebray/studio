@@ -45,6 +45,7 @@ export default defineConfig({
         /^sql\.js(\/|$)/,
         /^soulseek-ts(\/|$)/,
         /^@ryuziii\/discord-rpc(\/|$)/,
+        /^ws(\/|$)/,
       ],
     },
   },

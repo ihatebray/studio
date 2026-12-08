@@ -68,6 +68,7 @@ import { saveSoulseekCredentials, soulseekCredentialsConfigured, soulseekStatus,
 import { resolveCoverFilePath, colorFilePath, mimeForCoverPath, storeCoverFromDataUri, mirroredFrom } from './coverArtStore.js';
 import * as discordPresence from './discordPresence.js';
 import { fetchGeniusCredits } from './geniusCredits.js';
+import { registerSoloistIpc } from './soloist.js';
 import { registerSpotifyPlayerIpc, prepareForReload, helperSearch, helperAlbum, helperArtist, helperDiscography, helperPathfinder, helperLyrics, helperIsCurrent } from './spotifyPlayer.js';
 import { registerSpotifyFeedIpc } from './spotifyFeed.js';
 import { registerSpotifyLinkIpc } from './spotifyLinks.js';
@@ -186,6 +187,7 @@ registerSpotifyPartnerIpc(ipcMain);
 /* Spotify playback: the studio-spotify helper (librespot). Started on first
    use, signed in with the account above. */
 registerSpotifyPlayerIpc(ipcMain);
+registerSoloistIpc(ipcMain);
 registerSpotifyFeedIpc(ipcMain);
 registerSpotifyLinkIpc(ipcMain);
 registerFollowsIpc(ipcMain);

@@ -1,7 +1,7 @@
 {
   "name": "studio",
   "productName": "studio",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "studio — a personal fullscreen now-playing app",
   "author": "bray",
   "main": ".vite/build/main.js",
@@ -35,7 +35,8 @@
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "soulseek-ts": "^2.1.4",
-    "sql.js": "^1.14.1"
+    "sql.js": "^1.14.1",
+    "ws": "^8.21.0"
   },
   "overrides": {
     "soulseek-ts": {

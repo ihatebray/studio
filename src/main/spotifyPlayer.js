@@ -23,6 +23,7 @@ import { app, BrowserWindow } from 'electron';
 import { getSpotifyHelperPath, spotifyHelperInstalled } from './binPaths.js';
 import { notice } from './notices.js';
 import { getAccessToken, partnerState, onPartnerChange } from './spotifyPartner.js';
+import { soloistActive, soloistLoad, soloistPreload, soloistPlay, soloistPause, soloistStop, soloistSeek, soloistVolume, soloistLeveling, onSoloistActiveChange } from './soloist.js';
 
 let proc = null;
 let status = 'stopped'; // stopped | starting | signingIn | ready | error
@@ -36,7 +37,11 @@ let intentionalStop = false;
 let spawnedFrom = 0;    // the helper binary's mtime when it was started
 let last = { id: null, state: 'idle', positionMs: 0 }; // for late subscribers
 
+/* While Soloist plays Spotify songs the helper still serves search and
+   pages, but what it says about playback isn't about the song you hear. */
+const PLAYBACK_EVENTS = new Set(['playing', 'paused', 'position', 'seeked', 'loading', 'ended', 'stopped', 'unavailable', 'track', 'reconnected', 'error', 'status']);
 function broadcast(payload) {
+  if (payload && PLAYBACK_EVENTS.has(payload.event) && soloistActive()) return;
   for (const w of BrowserWindow.getAllWindows()) {
     try { w.webContents.send('spotifyPlayer:event', payload); } catch { /* closing */ }
   }
@@ -420,6 +425,9 @@ function stopHelper() {
 }
 
 export function registerSpotifyPlayerIpc(ipcMain) {
+  /* Soloist taking over: the built-in player goes quiet at once (it stays
+     signed in for search and pages). */
+  onSoloistActiveChange((on) => { if (on && proc && status === 'ready') write({ cmd: 'stop' }); });
   ipcMain.handle('spotifyPlayer:state', () => snapshot());
   ipcMain.handle('spotifyPlayer:connect', () => {
     // Re-sign-in (after the Settings sign-in changes) or first start.
@@ -428,16 +436,21 @@ export function registerSpotifyPlayerIpc(ipcMain) {
     if (proc) signIn(); else start();
     return snapshot();
   });
-  ipcMain.handle('spotifyPlayer:load', (_e, id, opts = {}) => command({
-    cmd: 'load', id: String(id || ''), play: opts.play !== false, positionMs: Math.max(0, Math.round(opts.positionMs || 0)),
-    // false only for a natural advance, so the old track's tail isn't cut.
-    cut: opts.cut !== false,
-  }));
-  ipcMain.handle('spotifyPlayer:preload', (_e, id) => command({ cmd: 'preload', id: String(id || '') }));
-  ipcMain.handle('spotifyPlayer:play', () => command({ cmd: 'play' }));
-  ipcMain.handle('spotifyPlayer:pause', () => command({ cmd: 'pause' }));
-  ipcMain.handle('spotifyPlayer:stop', () => command({ cmd: 'stop' }));
-  ipcMain.handle('spotifyPlayer:seek', (_e, ms) => command({ cmd: 'seek', positionMs: Math.max(0, Math.round(ms || 0)) }));
+  /* Accounts Spotify won't let the built-in player play for use Soloist,
+     Spotify's own player (soloist.js), which answers the same calls. The
+     helper still serves search, artist pages and the rest. */
+  ipcMain.handle('spotifyPlayer:load', (_e, id, opts = {}) => (soloistActive()
+    ? soloistLoad(String(id || ''), opts)
+    : command({
+      cmd: 'load', id: String(id || ''), play: opts.play !== false, positionMs: Math.max(0, Math.round(opts.positionMs || 0)),
+      // false only for a natural advance, so the old track's tail isn't cut.
+      cut: opts.cut !== false,
+    })));
+  ipcMain.handle('spotifyPlayer:preload', (_e, id) => (soloistActive() ? soloistPreload(String(id || '')) : command({ cmd: 'preload', id: String(id || '') })));
+  ipcMain.handle('spotifyPlayer:play', () => (soloistActive() ? soloistPlay() : command({ cmd: 'play' })));
+  ipcMain.handle('spotifyPlayer:pause', () => (soloistActive() ? soloistPause() : command({ cmd: 'pause' })));
+  ipcMain.handle('spotifyPlayer:stop', () => (soloistActive() ? soloistStop() : command({ cmd: 'stop' })));
+  ipcMain.handle('spotifyPlayer:seek', (_e, ms) => (soloistActive() ? soloistSeek(ms) : command({ cmd: 'seek', positionMs: Math.max(0, Math.round(ms || 0)) })));
   ipcMain.handle('spotifyPlayer:boost', (_e, v) => {
     boost = Math.min(16, Math.max(1, Number(v) || 1));
     write({ cmd: 'boost', value: boost }); // any time; a helper not up yet gets it on 'ready'
@@ -453,10 +466,12 @@ export function registerSpotifyPlayerIpc(ipcMain) {
   ipcMain.handle('spotifyPlayer:leveling', (_e, on, pregainDb = 0) => {
     leveling = { on: !!on, pregainDb: Number.isFinite(Number(pregainDb)) ? Number(pregainDb) : 0 };
     write({ cmd: 'leveling', ...leveling }); // from the next song; a helper not up yet gets it on 'ready'
+    soloistLeveling(leveling.on); // kept for Soloist too, so it matches from the moment it's set up
     return { ok: true };
   });
   ipcMain.handle('spotifyPlayer:volume', (_e, v) => {
     volume = Math.min(1, Math.max(0, Number(v) || 0));
+    if (soloistActive()) return soloistVolume(volume);
     return command({ cmd: 'volume', value: volume });
   });
 

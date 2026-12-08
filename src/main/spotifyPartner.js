@@ -54,6 +54,11 @@ const SCOPES = [
   'user-read-private',
   'user-read-recently-played',
   'user-top-read',
+  /* Playing on Soloist, Spotify's own player, for accounts it plays for:
+     Studio hands it the next song through Spotify's Web API, aimed at its
+     device, as any Spotify app does for a speaker. */
+  'user-read-playback-state',
+  'user-modify-playback-state',
 ].join(' ');
 
 const PATHFINDER = 'https://api-partner.spotify.com/pathfinder/v2/query';
@@ -184,6 +189,7 @@ function saveTokens(data, prev = {}) {
     displayName: prev.displayName || '',
     userId: prev.userId || '',
     product: prev.product || '',
+    image: prev.image,
     savedAt: Date.now(),
   };
   writeJson(tokenFile(), tok);
@@ -216,14 +222,11 @@ function beginSignIn() {
       }
       try {
         const data = await exchange({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT_URI, code_verifier: verifier });
-        let tok = saveTokens(data);
-        try {
-          const me = await webApi('/me');
-          tok = { ...tok, displayName: me.display_name || me.id || '', userId: me.id || '', product: me.product || '' };
-          writeJson(tokenFile(), tok);
-        } catch { /* profile is cosmetic */ }
+        saveTokens(data);
+        profileTriedAt = 0;
         page('Connected to studio');
         broadcast('spotifyPartner:changed', state_());
+        ensureProfile();
       } catch (e) {
         page('Sign-in failed');
         broadcast('spotifyPartner:changed', { connected: false, error: e.message });
@@ -264,10 +267,47 @@ function state_() {
   if (!t?.refreshToken && !t?.accessToken) return { connected: false };
   /* Sign-ins from before playback existed lack the `streaming` scope; the
      helper can't use those tokens, so Settings asks for one more sign-in. */
-  const canStream = String(t.scope || '').split(/\s+/).includes('streaming');
-  return { connected: true, displayName: t.displayName || '', userId: t.userId || '', product: t.product || '', canStream };
+  const scopes = String(t.scope || '').split(/\s+/);
+  const canStream = scopes.includes('streaming');
+  // Sign-ins from before Soloist lack playback control; its setup asks for one more.
+  const canControl = scopes.includes('user-modify-playback-state') && scopes.includes('user-read-playback-state');
+  return { connected: true, displayName: t.displayName || '', userId: t.userId || '', product: t.product || '', image: t.image || '', canStream, canControl };
 }
 export const partnerState = state_;
+
+/* The account's name, plan and picture, for Settings. Asked for once after
+   signing in, and again (at most every few minutes) whenever any of them
+   is missing: a sign-in whose first try met a busy Spotify used to show
+   "Signed In" for good. */
+let profileTriedAt = 0;
+let profileBusy = false;
+async function ensureProfile() {
+  const t = readJson(tokenFile());
+  if (!t?.refreshToken && !t?.accessToken) return;
+  if (t.displayName && t.product && t.image !== undefined) return;
+  if (profileBusy || Date.now() - profileTriedAt < 5 * 60 * 1000) return;
+  profileBusy = true;
+  profileTriedAt = Date.now();
+  try {
+    const me = await webApi('/me');
+    const imgs = (Array.isArray(me?.images) ? me.images : []).filter((i) => i?.url).sort((a, b) => (a.width || 0) - (b.width || 0));
+    const pic = imgs.find((i) => (i.width || 0) >= 64) || imgs[imgs.length - 1];
+    const cur = readJson(tokenFile());
+    if (!cur) return;
+    writeJson(tokenFile(), {
+      ...cur,
+      displayName: me?.display_name || me?.id || cur.displayName || '',
+      userId: me?.id || cur.userId || '',
+      product: me?.product || cur.product || '',
+      image: pic?.url || '',
+    });
+    broadcast('spotifyPartner:changed', state_());
+  } catch (e) {
+    console.warn('[spotify] couldn’t read the account’s profile:', e?.message || e);
+  } finally {
+    profileBusy = false;
+  }
+}
 
 let refreshing = null;
 export async function getAccessToken() { return accessToken(); }
@@ -1420,7 +1460,7 @@ let discographySource = null;
 export function setDiscographySource(fn) { discographySource = typeof fn === 'function' ? fn : null; }
 
 export function registerSpotifyPartnerIpc(ipcMain) {
-  ipcMain.handle('spotifyPartner:state', () => state_());
+  ipcMain.handle('spotifyPartner:state', () => { ensureProfile(); return state_(); });
   ipcMain.handle('spotifyPartner:signIn', () => beginSignIn());
   ipcMain.handle('spotifyPartner:signOut', () => signOut());
   ipcMain.handle('spotifyPartner:diagnose', wrap(diagnose));

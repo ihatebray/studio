@@ -182,8 +182,6 @@ export default function StudioHome({
   }, [theme.bg, theme.text, theme.sub, theme.fg]);
 
   /* ---------- Appearance settings (persisted) ------------------------------ */
-  const [navStyle, setNavStyle] = useState(() => { try { return localStorage.getItem('studio:navStyle') || 'chip'; } catch { return 'chip'; } });
-  const setNavStylePref = useCallback((v) => { setNavStyle(v); try { localStorage.setItem('studio:navStyle', v); } catch { /* ignore */ } }, []);
 
   /* ---------- Settings page shell ----------------------------------------
    * Which settings category is showing.
@@ -331,6 +329,12 @@ export default function StudioHome({
     setSection(target);
     try { localStorage.setItem('studio:homeSection', target); } catch { /* ignore */ }
   }, []);
+  /* Other parts of Studio (the Soloist setup card) opening a Settings page. */
+  useEffect(() => {
+    const on = (e) => { pickSection('settings'); if (e?.detail?.cat) setSetCat(e.detail.cat); };
+    window.addEventListener('studio:open-settings', on);
+    return () => window.removeEventListener('studio:open-settings', on);
+  }, [pickSection]);
   /* A popup menu measured once it's drawn, and again whenever it grows (the
      Add to playlist list opens inside it): if its bottom would pass the
      window's, it moves up to fit, 8px clear. Its first placement only
@@ -3601,7 +3605,7 @@ export default function StudioHome({
             const on = section === id;
             return (
               <button key={id} type="button" aria-current={on ? 'page' : undefined}
-                className={`sth-side-item m-${navStyle === 'glow' ? 'chip' : navStyle}${on ? ' on' : ''}`}
+                className={`sth-side-item m-chip${on ? ' on' : ''}`}
                 onClick={() => { pickSection(id); setLibDetail(null); }}>
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ flexShrink: 0 }}>
                   <path d={path} />
@@ -3618,7 +3622,7 @@ export default function StudioHome({
             const on = section === 'library' && libView === id && !libDetail;
             return (
               <button key={id} type="button" aria-current={on ? 'page' : undefined}
-                className={`sth-side-item m-${navStyle === 'glow' ? 'chip' : navStyle}${on ? ' on' : ''}`}
+                className={`sth-side-item m-chip${on ? ' on' : ''}`}
                 onClick={() => { pickSection('library'); pickLibView(id); setLibDetail(null); }}>
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ flexShrink: 0 }}>
                   <path d={path} />
@@ -3861,7 +3865,6 @@ export default function StudioHome({
               discordPresenceEnabled={discordPresenceEnabled}
               discordStatus={discordStatus}
               listDensity={listDensity}
-              navStyle={navStyle}
               npAnimatedBg={npAnimatedBg}
               npBarColor={npBarColor}
               npWashTheme={npWashTheme}
@@ -3891,7 +3894,6 @@ export default function StudioHome({
               setClearConfirm={setClearConfirm}
               setConnState={setConnState}
               setDiscordPresenceDetailSafely={setDiscordPresenceDetailSafely}
-              setNavStylePref={setNavStylePref}
               setSetCat={setSetCat}
               setThemeKey={setThemeKey}
               showDateAdded={showDateAdded}
