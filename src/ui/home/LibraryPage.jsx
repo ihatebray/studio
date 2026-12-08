@@ -10,6 +10,7 @@ import { EmptyState, MI } from './common.jsx';
 import { coverLayers } from '../../lib/coverUrl.js';
 import { DARK } from './constants.js';
 import { AnimatedGradientBg, FadeLayer, FadeSwap } from '../VisualEffects.jsx';
+import { matchesTyped } from '../../lib/instantSearch.js';
 
 export default function LibraryPage({
   LIB_OVERSCAN,
@@ -99,7 +100,7 @@ export default function LibraryPage({
   /* The Albums grid follows its search box. */
   const albumsShown = React.useMemo(() => {
     const q = libFilter.trim().toLowerCase();
-    return q ? libAlbums.filter((a) => a.name.toLowerCase().includes(q) || (a.artist || '').toLowerCase().includes(q)) : libAlbums;
+    return q ? libAlbums.filter((a) => matchesTyped(`${a.name || ''} ${a.artist || ''}`, q)) : libAlbums;
   }, [libAlbums, libFilter]);
   /* The hero shows the LIBRARY, always — not the playing track. The
      Now Playing bar already reports that, and two places saying the
@@ -110,6 +111,13 @@ export default function LibraryPage({
      rendered inside the list view's 26px inset with the library's
      now-playing wash bleeding through behind it. */
   const detailPage = !!detailData || !!openArtist;
+  /* The songs list fades its bottom edge only while there's more below. At
+     the end it doesn't, so the last row sits flush with the bottom instead
+     of needing a gap underneath to clear the fade. */
+  const markListEnd = (el) => {
+    if (el) el.classList.toggle('has-more', el.scrollTop + el.clientHeight < el.scrollHeight - 2);
+  };
+  React.useLayoutEffect(() => { markListEnd(libScrollElRef.current); });
   /* Colour follows the music; the header doesn't.
      Which colour depends on the chosen extraction — the mean of the
      whole cover, or the most prominent colour actually in it. */
@@ -131,6 +139,8 @@ export default function LibraryPage({
   if (currentTrack) lastImmerseTrackRef.current = currentTrack;
   const lastImmerseTrack = currentTrack || lastImmerseTrackRef.current;
   const wrapperFixed = pageMode === 'colour';
+  // Cover Art: the page is the cover's colour, full. (A theme saved before
+  // the fade was removed may still say 'cover'.)
   const usesCover = pageMode === 'cover' || pageMode === 'coverFull';
   const npWashOn = currentTrack && usesCover && npWashTheme;
   /* The page follows the bar. pageFromBar keeps the bar's hue and darkens it
@@ -138,8 +148,8 @@ export default function LibraryPage({
      of exactly the same color and a bright one (blue, yellow, pink, tan) a
      deeper shade of it. It never comes out lighter than the bar. */
   /* A record's own color stands in for the cover's, so it only applies
-     where the cover's would: with Library pages on Cover art or Full
-     color. Off, Color and Dark mode leave the page alone. */
+     where the cover's would: with Library pages on Cover Art. Color and
+     Dark mode leave the page alone. */
   const npWashRgb = wrapperFixed
     ? theme.pageColour
     /* Made from the bar's own color (pageFromBar), so the page and the bar
@@ -219,30 +229,14 @@ export default function LibraryPage({
       <FadeSwap swapKey={npWashRgb ? `${pageMode}:${npWashRgb}` : 'none'} style={{ zIndex: 0 }}>
         {npWashRgb ? (
         <>
-          {/* The constant tint. The gradient above it used to stop
-              dead at 430px — a line unrelated to anything on screen —
-              so the colour now continues underneath at low strength
-              and the fade reads as a falloff rather than an edge.
-              'full' turns this up and drops the gradient, which is
-              how the album and artist pages paint. */}
+          {/* One colour, top to bottom: your Color, or the cover's at full
+              strength, the same as the bar paints it, so the page and the
+              bar match exactly. This is how album and artist pages paint
+              too. */}
           <div aria-hidden style={{
             position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none',
-            background: wrapperFixed
-              ? `rgb(${npWashRgb})`
-              /* Full colour is the wash at full strength, not 62% of
-                 it. The bar paints the same wash solid, so anything
-                 under 1 guaranteed the page sat darker than the bar
-                 showing the identical colour — 62% of a colour over
-                 black is 62% of its brightness. Fade stays a trace,
-                 because that one is meant to read as a hint. */
-              : `rgba(${npWashRgb},${pageMode === 'coverFull' ? 1 : 0.16})`,
+            background: `rgb(${npWashRgb})`,
           }} />
-          {pageMode !== 'coverFull' && !wrapperFixed ? (
-            <div aria-hidden style={{
-              position: 'absolute', top: 0, left: 0, right: 0, height: 430, zIndex: 0, pointerEvents: 'none',
-              background: `linear-gradient(180deg, rgba(${npWashRgb},0.85) 0%, rgba(${npWashRgb},0.55) 26%, rgba(${npWashRgb},0.30) 58%, rgba(${npWashRgb},0) 100%)`,
-            }} />
-          ) : null}
         </>
         ) : null}
       </FadeSwap>
@@ -342,7 +336,6 @@ export default function LibraryPage({
               tracks={detailTracks}
               wash={wash}
               deep={deep}
-              tint={darkPage ? recordWash : null}
               dark={darkPage}
               immerse={recordImmerse}
               accUI={pageAccUI}
@@ -528,6 +521,7 @@ export default function LibraryPage({
                      report re-renders the whole home view, and the ten rows
                      of overscan either side already cover the gap. */
                   onScroll={(e) => {
+                    markListEnd(e.currentTarget);
                     const step = LIB_ROW_H * 4;
                     setLibScrollTop(Math.floor(e.currentTarget.scrollTop / step) * step);
                   }}
@@ -553,7 +547,7 @@ export default function LibraryPage({
                       onOpenAlbum={openAlbumFromRow}
                     />
                   ))}
-                  <div style={{ height: Math.max(0, (rows.length - last) * LIB_ROW_H) + 12 }} />
+                  <div style={{ height: Math.max(0, (rows.length - last) * LIB_ROW_H) }} />
                 </div>
 
             {/* A–Z rail — a flex SIBLING of the scroll area, not an

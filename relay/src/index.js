@@ -23,6 +23,10 @@
  *  object sleeps between messages and its state is kept in storage.
  * ========================================================================= */
 
+import { handleSocial, User, Directory } from './social.js';
+
+export { User, Directory };
+
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I
 const MAX_QUEUE = 500;
 const MAX_HISTORY = 100;
@@ -110,7 +114,7 @@ export default {
 
     if (req.method === 'OPTIONS') {
       return new Response(null, { headers: {
-        'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST', 'access-control-allow-headers': 'content-type',
+        'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET,POST,PUT,DELETE', 'access-control-allow-headers': 'content-type,x-studio-uid,x-studio-did,x-studio-ts,x-studio-sig',
       } });
     }
     if (parts[0] === 'api' && parts[1] === 'time') {
@@ -144,6 +148,9 @@ export default {
       if (!code) return new Response('Not found', { status: 404 });
       return new Response(joinPage(code, url.origin), { headers: { 'content-type': 'text/html; charset=utf-8' } });
     }
+    // Accounts, profiles and friends (social.js).
+    const social = await handleSocial(req, env, url, parts);
+    if (social) return social;
     return new Response('Studio listen along relay', { headers: { 'content-type': 'text/plain' } });
   },
 };

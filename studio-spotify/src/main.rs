@@ -24,7 +24,6 @@
 //!   {"cmd":"leveling","on":true,"pregainDb":0}
 //!                                             Volume Normalization: loud songs turned down to
 //!                                             Spotify's level plus pregain (from the next load)
-//!   {"cmd":"eq","gains":[0,…],"headroomDb":-3}  the equalizer's ten bands; no gains: off
 //!   {"cmd":"search","req":1,"q":"…"}          catalogue search (search.rs)
 //!   {"cmd":"album","req":2,"id":"…"}          an album's tracklist
 //!   {"cmd":"artist","req":3,"id":"…"}         an artist's releases and top songs
@@ -71,7 +70,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-mod eq;
 mod library;
 mod lyrics;
 mod mixer;
@@ -124,12 +122,6 @@ enum Command {
         on: bool,
         #[serde(default, rename = "pregainDb")]
         pregain_db: f64,
-    },
-    Eq {
-        #[serde(default)]
-        gains: Vec<f64>,
-        #[serde(default, rename = "headroomDb")]
-        headroom_db: f64,
     },
     /// Answered with a "search" event carrying the same `req`, from a task of
     /// its own so playback commands aren't held up behind it.
@@ -316,7 +308,6 @@ async fn main() {
     let mut boost: f32 = 1.0;
     let mut speed: f32 = 1.0;
     let mut leveling: Option<f64> = None;
-    let mut equalizer: Option<eq::Settings> = None;
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let (stale_tx, mut stale_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     let _ = STALE.set(stale_tx);
@@ -360,7 +351,7 @@ async fn main() {
             if let Some(Engine { session, player, cue, .. }) = engine.take() {
                 cue.clear(None);
                 drop(player);
-                engine = Some(start_player(session, volume, boost, leveling, equalizer.clone()));
+                engine = Some(start_player(session, volume, boost, leveling));
             }
         }
 
@@ -374,7 +365,7 @@ async fn main() {
                 }
                 match connect(cache_dir.clone(), token, prefer_cached).await {
                     Ok((session, account)) => {
-                        let e = start_player(session.clone(), volume, boost, leveling, equalizer.clone());
+                        let e = start_player(session.clone(), volume, boost, leveling);
                         send(json!({
                             "event": "connected",
                             "user": session.username(),
@@ -409,12 +400,6 @@ async fn main() {
             }
             Command::Leveling { on, pregain_db } => {
                 leveling = on.then(|| if pregain_db.is_finite() { pregain_db.clamp(-20.0, 10.0) } else { 0.0 });
-            }
-            Command::Eq { gains, headroom_db } => {
-                equalizer = eq::Settings::new(&gains, headroom_db);
-                if let Some(e) = engine.as_ref() {
-                    e.cue.set_eq(equalizer.clone());
-                }
             }
             other => {
                 let Some(e) = engine.as_ref() else {
@@ -470,7 +455,7 @@ async fn main() {
                         e.cue.clear(None);
                         e.player.seek(position_ms);
                     }
-                    Command::Auth { .. } | Command::Volume { .. } | Command::Boost { .. } | Command::Speed { .. } | Command::Leveling { .. } | Command::Eq { .. } | Command::Quit => {
+                    Command::Auth { .. } | Command::Volume { .. } | Command::Boost { .. } | Command::Speed { .. } | Command::Leveling { .. } | Command::Quit => {
                         unreachable!()
                     }
                 }
@@ -598,7 +583,7 @@ async fn session_with(cache: Option<Cache>, credentials: Credentials) -> Result<
     Ok(session)
 }
 
-fn start_player(session: Session, volume: f32, boost: f32, leveling: Option<f64>, equalizer: Option<eq::Settings>) -> Engine {
+fn start_player(session: Session, volume: f32, boost: f32, leveling: Option<f64>) -> Engine {
     let config = PlayerConfig {
         bitrate: Bitrate::Bitrate320,
         gapless: true,
@@ -619,7 +604,6 @@ fn start_player(session: Session, volume: f32, boost: f32, leveling: Option<f64>
     // so librespot's own volume stage is a no-op.
     let cue = Cue::new(volume);
     cue.set_boost(boost);
-    cue.set_eq(equalizer);
     let sink_cue = cue.clone();
     // librespot asks the metadata service up to ten times, back to back, when
     // it fails. When the failure is Spotify's servers being overloaded (503),

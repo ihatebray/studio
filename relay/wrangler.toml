@@ -7,7 +7,26 @@ compatibility_date = "2025-04-01"
 name = "SESSION"
 class_name = "Session"
 
+# Accounts, profiles and friends: one object per person, and one directory.
+[[durable_objects.bindings]]
+name = "USER"
+class_name = "User"
+
+[[durable_objects.bindings]]
+name = "DIR"
+class_name = "Directory"
+
 # SQLite-backed Durable Objects are the kind the free plan includes.
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Session"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["User", "Directory"]
+
+# Sign in with Discord. The Application ID from the Discord developer portal
+# goes here (it's public). The secret is stored separately, never in this file:
+#   npx wrangler secret put DISCORD_CLIENT_SECRET
+[vars]
+DISCORD_CLIENT_ID = "1559719797162377376"

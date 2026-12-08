@@ -272,9 +272,8 @@ export const HOME_CSS = `
         /* Entering and leaving compact mode. The frame measurements every
            surface reads are registered as lengths, so when the mode changes
            they glide instead of jumping: the card grows into the space while
-           the top bar and sidebar slide off on the same curve and timing
-           (sthTopOut / sthSideOut), each edge travelling with the card's edge
-           beside it. Leaving compact is the same motion in reverse. */
+           the sidebar slides off on the same curve and timing (sthSideOut),
+           its edge travelling with the card's edge beside it. Leaving compact is the same motion in reverse. */
         @property --shell-top { syntax: '<length>'; inherits: true; initial-value: 62px; }
         @property --gutter { syntax: '<length>'; inherits: true; initial-value: 16px; }
         @property --gap { syntax: '<length>'; inherits: true; initial-value: 12px; }
@@ -285,6 +284,10 @@ export const HOME_CSS = `
            room kept for the Now Playing bar when a song started, re-laying out
            the whole page every frame of that half second, which is what made
            the bar and panel judder in. */
+        /* Compact mode with the top bar on hover: the page moves down as the
+           bar slides in and back up as it leaves, on the bar's own timing,
+           so the two edges travel together. */
+        .sth-root.is-bar-hover { transition: --shell-top 0.22s cubic-bezier(0.22,1,0.36,1); }
         .sth-root.is-mode-anim { transition: --shell-top 0.46s cubic-bezier(0.32,0.72,0,1), --gutter 0.46s cubic-bezier(0.32,0.72,0,1),
           --gap 0.46s cubic-bezier(0.32,0.72,0,1), --np-bar-left 0.46s cubic-bezier(0.32,0.72,0,1),
           --content-left 0.46s cubic-bezier(0.32,0.72,0,1), --np-reserve 0.46s cubic-bezier(0.32,0.72,0,1); }
@@ -292,7 +295,7 @@ export const HOME_CSS = `
         @keyframes sthTopIn { from { transform: translateY(-100%); } to { transform: none; } }
         @keyframes sthSideOut { from { transform: none; } to { transform: translateX(-100%); } }
         @keyframes sthSideIn { from { transform: translateX(-100%); } to { transform: none; } }
-        @media (prefers-reduced-motion: reduce) { .sth-root { transition: none; } }
+        @media (prefers-reduced-motion: reduce) { .sth-root { transition: none; } .sth-topbar.is-compact, .sth-topbar.is-compact.is-peek { transition: none; } }
         @keyframes sthDockIn { from { opacity: 0.4; transform: translateX(calc(100% + 24px)); } to { opacity: 1; transform: none; } }
         @keyframes sthDockOut { from { opacity: 1; transform: none; } to { opacity: 0.4; transform: translateX(calc(100% + 24px)); } }
         @media (prefers-reduced-motion: reduce) { @keyframes sthDockIn { from { opacity: 0; } to { opacity: 1; } } @keyframes sthDockOut { from { opacity: 1; } to { opacity: 0; } } }
@@ -351,13 +354,13 @@ export const HOME_CSS = `
            A scroll container almost never ends on a row boundary, so at rest
            there's a sliver of the next row pinned to the bottom edge — it reads
            as a rendering fault rather than "there's more below". The mask makes
-           the same information look intentional, and the extra bottom padding
-           lets the final row scroll fully clear of the edge. */
-        .sth-lfade {
+           the same information look intentional. It's only there while more
+           rows are below (has-more), so at the end the last row sits flush
+           with the bottom, with no empty space under it. */
+        .sth-lfade.has-more {
           -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 26px), transparent 100%);
           mask-image: linear-gradient(180deg, #000 calc(100% - 26px), transparent 100%);
         }
-        .sth-lfade > :last-child { margin-bottom: 26px; }
         .sth-mi { display: flex; align-items: center; gap: 11px; width: 100%; text-align: left; padding: 8px 11px; border-radius: var(--r-ctl-s); border: none; cursor: pointer; background: transparent; color: rgba(var(--st-fg-rgb), 0.86); font-size: 13px; font-weight: 550; font-family: inherit; transition: background 0.12s ease; }
         .sth-mi:hover { background: rgba(var(--mi-accent), 0.14); }
         .sth-mi.is-danger { color: rgb(238,124,124); }
@@ -636,13 +639,9 @@ export const HOME_CSS = `
         .sth-npbtn { width: 32px; height: 32px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; border-radius: 50%; border: none; background: transparent; color: rgba(var(--st-fg-rgb), 0.62); cursor: pointer; transition: color 0.14s ease, background 0.14s ease, transform 0.1s ease; }
         /* :hover / :active for .sth-npbtn are defined further down the sheet
            and would win on cascade order regardless — not duplicated here. */
-        /* Large transport buttons that flank the artwork in fullscreen. */
-        /* Fullscreen transport — a compact centered dock (matches the overlay),
-           with the view toggles and exit tucked in the corners. */
         /* Credits/Up-next dock cards float just above the transport bar. */
         /* Fullscreen credits — accent-bordered cards in a centered grid. */
         @keyframes sthCreditIn { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: translateX(0); } }
-        /* Fullscreen library list. */
         @keyframes sthEqBar { 0%, 100% { transform: scaleY(0.5); } 50% { transform: scaleY(1); } }
         /* Add-lyrics UI (shown when a track has no lyrics). */
         @keyframes sthLyricsFadeIn { from { opacity: 0; } to { opacity: 1; } }
@@ -676,10 +675,6 @@ export const HOME_CSS = `
         .sth-plpick.is-on:hover .sth-plpick-box { border-color: rgb(var(--pl-acc, 255, 255, 255)); }
         /* Click-to-play cover: the veil only appears on hover, so at rest the
            artwork is completely unobstructed. */
-        /* Fullscreen Now Playing overlay (portaled to body) — covers the app
-           content and nav rail, but sits BELOW the window controls and drag
-           strip (z99/z101 in App) so they stay clickable. */
-        @keyframes sthNpFullIn { from { opacity: 0; } to { opacity: 1; } }
         /* Now Playing stage — artwork column, and a lyrics column that grows in
            beside it (expanded mode). flex-basis + opacity transitions carry the
            whole thing: the artwork slides left as the lyrics take their space. */
@@ -973,47 +968,6 @@ export const HOME_CSS = `
           -webkit-mask-size: 100% 100%, calc(100% + 14px) 100%;
           -webkit-mask-position: 0 0, -14px 0; transition: -webkit-mask-position 0.35s ease; }
         .st-marquee.is-long.is-moving { -webkit-mask-position: 0 0, 0 0; }
-        /* ---- Fullscreen Now Playing (NowPlayingFullView) ---- */
-        .sth-full { position: absolute; inset: 10px; z-index: 42; border-radius: var(--r-card); overflow: hidden; background: #0a0a0b; border: 1px solid var(--border); display: flex; flex-direction: column; animation: sthFullIn 0.28s cubic-bezier(0.22,1,0.36,1) both; }
-        @keyframes sthFullIn { from { opacity: 0; transform: scale(0.985); } to { opacity: 1; transform: none; } }
-        .sth-full-bg { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
-        .sth-full-top { position: relative; z-index: 1; flex-shrink: 0; height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 20px; -webkit-app-region: drag; }
-        .sth-full-top button { -webkit-app-region: no-drag; }
-        .sth-full-eyebrow { font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: rgba(255,255,255,0.5); }
-        .sth-full-tabs { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(0,0,0,0.28); -webkit-app-region: no-drag; }
-        .sth-full-tab { height: 28px; padding: 0 14px; border-radius: 999px; border: none; cursor: pointer; background: transparent; color: rgba(255,255,255,0.6); font-family: inherit; font-size: 12.5px; font-weight: 600; transition: background 0.15s ease, color 0.15s ease; }
-        .sth-full-tab:hover { color: #fff; }
-        .sth-full-tab.on { background: rgba(255,255,255,0.14); color: #fff; font-weight: 700; }
-        .sth-full-body { position: relative; z-index: 1; flex: 1; min-height: 0; display: flex; gap: 14px; padding: 0 14px 14px; }
-        .sth-full-stage { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; padding: 8px 24px 20px; }
-        .sth-full-cover { flex-shrink: 1; width: min(46vh, 460px, 72%); aspect-ratio: 1 / 1; min-height: 0; border-radius: 14px; border: none; padding: 0; background-color: rgba(255,255,255,0.06); background-size: cover; background-position: center; box-shadow: 0 0 0 1px rgba(255,255,255,0.07), 0 2px 4px rgba(0,0,0,0.45), 0 10px 24px rgba(0,0,0,0.35); transition: width 0.3s cubic-bezier(0.22,1,0.36,1); }
-        /* The cover's shadow stays short and defined. A long soft one (it was
-           80px) fades over so much near-black that 8-bit colour steps show as
-           rings around the art; a tight edge plus a short drop still lifts it. */
-        .sth-full.has-panel .sth-full-cover { width: min(40vh, 400px, 80%); }
-        .sth-full-meta { width: 100%; max-width: 560px; margin-top: 26px; text-align: center; min-width: 0; }
-        .sth-full-title { display: block; max-width: 100%; margin: 0 auto; font-size: clamp(22px, 3.2vh, 32px); font-weight: 800; letter-spacing: -0.02em; line-height: 1.2; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .sth-full-title.is-link { padding: 0; border: 0; background: none; font-family: inherit; cursor: pointer; }
-        .sth-full-title.is-link:hover { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 2px; }
-        .sth-full-title.is-link:disabled { cursor: progress; opacity: 0.6; }
-        .sth-full-sub { margin-top: 6px; font-size: 15px; color: rgba(255,255,255,0.66); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .sth-full-scrub { width: 100%; max-width: 520px; margin-top: 22px; display: grid; grid-template-columns: 40px minmax(0, 1fr) 40px; align-items: center; gap: 10px; }
-        .sth-full-transport { margin-top: 12px; display: flex; align-items: center; gap: 14px; }
-        .sth-full-skip { width: 42px; height: 42px; }
-        /* Same as the bar's play button: a plain white glyph, no filled plate,
-           a soft square behind it on hover. */
-        .sth-full-play { width: 52px; height: 52px; border-radius: var(--r-ctl-m); border: none; cursor: pointer; display: flex; align-items: center; justify-content: center; background: transparent; color: #fff; transition: transform 0.1s ease, background 0.14s ease; }
-        /* Play buttons have no hover state, anywhere. */
-        .sth-full-play:hover { background: transparent; }
-        .sth-full-play:active { transform: scale(0.95); }
-        .sth-full-actions { margin-top: 14px; display: flex; align-items: center; gap: 4px; }
-        .sth-full-panel { position: relative; flex-shrink: 0; width: clamp(340px, 36%, 520px); min-height: 0; display: flex; flex-direction: column; border-radius: var(--r-card); overflow: hidden; background: rgba(0,0,0,0.34); border: 1px solid rgba(255,255,255,0.07); animation: sthPanelIn 0.26s cubic-bezier(0.22,1,0.3,1) both; }
-        @media (max-height: 640px) { .sth-full-meta { margin-top: 16px; } .sth-full-scrub { margin-top: 14px; } }
-        /* The fullscreen panel has no tab row above its content (the side
-           panel's gives that room), so Info's banner and the queue started
-           flush with the panel's top edge and its rounded corner cut them. */
-        .sth-full-panel > .ni, .sth-full-panel > .sth-q { padding-top: 12px; }
-        @media (prefers-reduced-motion: reduce) { .sth-full, .sth-full-panel { animation: none; } .sth-full-cover { transition: none; } }
         /* Compact mode: no page title in the library views. Tier one (title +
            count) goes; the controls row and table move up to the top of the
            card. Single-row headers (Albums, Artists) keep their search and
@@ -1029,9 +983,11 @@ export const HOME_CSS = `
           flex-direction: row; flex-wrap: wrap; align-items: center; gap: 12px 8px; padding: 0 0 14px; }
         .sth-root:not(.is-compact) .sth-libhead-tw { flex: 1 1 260px; margin-right: 10px; }
         .sth-root:not(.is-compact) .sth-libhead-r2 { flex: 0 0 auto; }
-        /* Compact mode: the top bar slides down over the card on edge peek. */
-        .sth-topbar.is-compact { transform: translateY(-100%); visibility: hidden; pointer-events: none; transition: transform 0.18s ease, visibility 0s linear 0.18s; }
-        .sth-topbar.is-compact.is-peek { transform: none; visibility: visible; pointer-events: auto; box-shadow: 0 12px 36px rgba(0,0,0,0.45); transition: transform 0.22s cubic-bezier(0.22,1,0.36,1); }
+        /* Compact mode, top bar on hover: parked above the window until the
+           pointer touches the top edge. It never covers the page: the page
+           moves down with it (.sth-root.is-bar-hover). */
+        .sth-topbar.is-compact { transform: translateY(-100%); visibility: hidden; pointer-events: none; transition: transform 0.22s cubic-bezier(0.22,1,0.36,1), visibility 0s linear 0.22s; }
+        .sth-topbar.is-compact.is-peek { transform: none; visibility: visible; pointer-events: auto; transition: transform 0.22s cubic-bezier(0.22,1,0.36,1); }
         .sth-npbar-artist { font-size: 12.5px; color: var(--text-dim); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         /* The credit line (BarCredit): whole names, "& 2 more", and the
            source beside them when both fit. Never cut with "…": BarCredit

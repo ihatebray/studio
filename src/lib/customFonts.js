@@ -54,6 +54,8 @@ export function parseFontFileName(name) {
   while (tokens.length > 1) {
     let t = tokens[tokens.length - 1].toLowerCase();
     if (NOISE.test(t)) { variable = variable || /variable|vf/.test(t); tokens.pop(); continue; }
+    // A download site's code on the end ("VolteRounded-Bold-BF65bc55d33dd1f"): not part of the name.
+    if (/^(?=.*\d)(?=.*[a-z])[a-z0-9]{10,}$/.test(t)) { tokens.pop(); continue; }
     if (/(italic|oblique)$/.test(t)) { style = 'italic'; t = t.replace(/(italic|oblique)$/, ''); if (!t) { tokens.pop(); continue; } }
     const w = WEIGHTS.find(([re]) => re.test(t));
     if (!w) break;
@@ -62,6 +64,66 @@ export function parseFontFileName(name) {
   }
   const family = tokens.join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').trim() || base;
   return { family, weight: variable ? '100 900' : String(weight || 400), style };
+}
+
+/** Family, weight and style from a TrueType/OpenType font's own tables (the
+ *  name and OS/2 tables), or null when it isn't one this can read (WOFF and
+ *  WOFF2 are compressed; those fall back to the file name). */
+export function readFontNames(buffer) {
+  try {
+    const v = new DataView(buffer);
+    const tag = (o) => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
+    const kind = v.getUint32(0);
+    if (kind !== 0x00010000 && tag(0) !== 'OTTO' && tag(0) !== 'true') return null;
+    const tables = {};
+    const n = v.getUint16(4);
+    for (let i = 0; i < n; i += 1) {
+      const r = 12 + i * 16;
+      tables[tag(r)] = { offset: v.getUint32(r + 8), length: v.getUint32(r + 12) };
+    }
+    const names = {};
+    const nt = tables.name;
+    if (nt) {
+      const count = v.getUint16(nt.offset + 2);
+      const strings = nt.offset + v.getUint16(nt.offset + 4);
+      for (let i = 0; i < count; i += 1) {
+        const r = nt.offset + 6 + i * 12;
+        const platform = v.getUint16(r);
+        const lang = v.getUint16(r + 4);
+        const id = v.getUint16(r + 6);
+        const len = v.getUint16(r + 8);
+        const at = strings + v.getUint16(r + 10);
+        if (![1, 2, 16, 17].includes(id)) continue;
+        let text = '';
+        if (platform === 3 || platform === 0) {
+          for (let k = 0; k + 1 < len; k += 2) text += String.fromCharCode(v.getUint16(at + k));
+        } else if (platform === 1) {
+          for (let k = 0; k < len; k += 1) text += String.fromCharCode(v.getUint8(at + k));
+        } else continue;
+        text = text.replace(/\0/g, '').trim();
+        if (!text) continue;
+        // Windows US English wins; anything else only fills a gap.
+        if ((platform === 3 && lang === 0x409) || !names[id]) names[id] = text;
+      }
+    }
+    const family = names[16] || names[1] || '';
+    if (!family) return null;
+    let weight = null;
+    let italic = false;
+    const os2 = tables['OS/2'];
+    if (os2 && os2.length >= 64) {
+      weight = v.getUint16(os2.offset + 4);
+      italic = (v.getUint16(os2.offset + 62) & 1) === 1;
+    }
+    if (/italic|oblique/i.test(names[17] || names[2] || '')) italic = true;
+    return {
+      family,
+      weight: weight >= 1 && weight <= 1000 ? String(Math.max(100, Math.round(weight / 100) * 100)) : null,
+      style: italic ? 'italic' : 'normal',
+    };
+  } catch {
+    return null;
+  }
 }
 
 const idFor = (family) => `custom-${family.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
@@ -96,8 +158,15 @@ export async function addFontFiles(fileList) {
   const skipped = [];
   for (const file of fileList) {
     if (!EXTENSIONS.test(file.name)) { skipped.push({ name: file.name, reason: 'not a font file' }); continue; }
-    const { family, weight, style } = parseFontFileName(file.name);
     const data = await file.arrayBuffer();
+    /* The font's own name and weight, from inside the file, so every weight
+       of a family lands in one font whatever the files are called. The file
+       name is only the fallback (WOFF and WOFF2 can't be read this way). */
+    const byName = parseFontFileName(file.name);
+    const inside = readFontNames(data);
+    const family = inside?.family || byName.family;
+    const weight = inside?.weight || byName.weight;
+    const style = inside ? inside.style : byName.style;
     try {
       await register({ family, weight, style, data });
     } catch {

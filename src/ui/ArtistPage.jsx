@@ -50,6 +50,33 @@ const PROFILE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const PROFILE_LS_KEY = 'studio:artistProfiles:v2';
 const profileMem = new BoundedMap(500);
 
+/* The banner each artist's page settled on, so the next visit shows it on
+   the first frame instead of choosing again in front of you. Kept a while
+   in localStorage; a visit that finds a better one updates it for next
+   time without swapping the one already on screen. */
+const HERO_LS_KEY = 'studio:artistHero:v1';
+const heroMem = (() => {
+  let all = {};
+  try { all = JSON.parse(localStorage.getItem(HERO_LS_KEY) || '{}') || {}; } catch { all = {}; }
+  return {
+    get: (k) => (k && all[k]?.url ? all[k] : null),
+    set: (k, v) => {
+      if (!k || !v?.url || /^data:/.test(v.url)) return;
+      if (all[k]?.url === v.url && all[k]?.photo === v.photo && all[k]?.wide === v.wide) return;
+      all[k] = { url: v.url, photo: !!v.photo, wide: !!v.wide, at: Date.now() };
+      const keys = Object.keys(all);
+      if (keys.length > 400) keys.sort((a, b) => (all[a].at || 0) - (all[b].at || 0)).slice(0, keys.length - 400).forEach((x) => { delete all[x]; });
+      try { localStorage.setItem(HERO_LS_KEY, JSON.stringify(all)); } catch { /* kept for this session */ }
+    },
+  };
+})();
+/* Your saved headers, once read this session, so a page knows straight away
+   whether you picked one (see `override`). */
+let headersSnapshot = null;
+/* How long a first visit waits for every banner source before settling on
+   the best one it has. */
+const HERO_WAIT_MS = 2500;
+
 /* What a visit already loaded from the Spotify account: whether it's
    connected, the artist overview, the discography. Kept for this session so
    coming back to an artist (back from one of their releases in search)
@@ -958,7 +985,12 @@ export default function ArtistPage({
    * user decided instead: optionally their own image, and always a framing.
    * `draft` is the framing being dragged right now — separate so a drag can
    * be abandoned without having written anything. */
-  const [override, setOverride] = useState(null);   // { image, focusX, focusY, zoom } | null
+  const overrideFrom = (h) => {
+    const legacy = [artist?.key, artist?.spotifyId ? `sp:${artist.spotifyId}` : null, `sp:${key}`].filter(Boolean);
+    return h[key] || legacy.map((k) => h[k]).find(Boolean) || null;
+  };
+  const [override, setOverride] = useState(() => (headersSnapshot ? overrideFrom(headersSnapshot) : null));   // { image, focusX, focusY, zoom } | null
+  const [overrideLoaded, setOverrideLoaded] = useState(!!headersSnapshot);
   const [editing, setEditing] = useState(false);
   const [moreOpen, setMoreOpen] = useState(null);   // where its menu opens, or null
   const pushToast = useToast();
@@ -996,20 +1028,24 @@ export default function ArtistPage({
   useEffect(() => {
     setEditing(false);
     setDraft(null);
-    if (!key) { setOverride(null); return undefined; }
+    if (!key) { setOverride(null); setOverrideLoaded(true); return undefined; }
     let dead = false;
     const a = api();
-    if (!a?.loadArtistHeaders) { setOverride(null); return undefined; }
+    if (!a?.loadArtistHeaders) { setOverride(null); setOverrideLoaded(true); return undefined; }
+    if (headersSnapshot) { setOverride(overrideFrom(headersSnapshot)); setOverrideLoaded(true); }
+    else setOverrideLoaded(false);
     a.loadArtistHeaders()
       .then((res) => {
         if (dead) return;
         const h = res?.headers || {};
+        headersSnapshot = h;
         // Headers saved before the key was the name live under the old one.
-        const legacy = [artist?.key, artist?.spotifyId ? `sp:${artist.spotifyId}` : null, `sp:${key}`].filter(Boolean);
-        setOverride(h[key] || legacy.map((k) => h[k]).find(Boolean) || null);
+        setOverride(overrideFrom(h));
+        setOverrideLoaded(true);
       })
-      .catch(() => { if (!dead) setOverride(null); });
+      .catch(() => { if (!dead) { setOverride(null); setOverrideLoaded(true); } });
     return () => { dead = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
   /* Best-shaped image wins, in this order:
@@ -1031,14 +1067,57 @@ export default function ArtistPage({
   const heroIsPhoto = !!(override?.image || spData?.header || profile?.header || profile?.image || spData?.avatar);
   const heroIsCustom = !!override?.image;
 
+  /* ---- One banner per visit ---------------------------------------------
+   * The sources above answer at different moments (your saved header from
+   * disk, TheAudioDB and Spotify's photo, then the Spotify account's own
+   * banner), and showing the best-so-far swapped the banner two or three
+   * times, recolouring the page each time. Instead the page waits until
+   * every source has answered (or HERO_WAIT_MS has passed), loads that one
+   * image, and shows it once. The choice is remembered, so the next visit
+   * starts with it. A header you picked yourself always shows at once. */
+  const heroWide = !!(spData?.header || profile?.header) && !override?.image;
+  const spPending = spConnected && (sp.status === 'off' || sp.status === 'loading');
+  const heroPending = !overrideLoaded || profileState !== 'done' || spPending;
+  const [shown, setShown] = useState(() => heroMem.get(key));
+  const [heroTimedOut, setHeroTimedOut] = useState(false);
+  const shownFor = useRef(key);
+  useEffect(() => {
+    if (shownFor.current !== key) { shownFor.current = key; setShown(heroMem.get(key)); }
+    setHeroTimedOut(false);
+    const t = setTimeout(() => setHeroTimedOut(true), HERO_WAIT_MS);
+    return () => clearTimeout(t);
+  }, [key]);
+  useEffect(() => {
+    const own = override?.image || null;
+    let want = null;
+    if (own) want = { url: own, photo: true, wide: false, own: true };
+    else if (shown && !shown.own) want = null;                 // settled for this visit
+    else if (heroSrc && (!heroPending || heroTimedOut)) want = { url: heroSrc, photo: heroIsPhoto, wide: heroWide };
+    /* Everything answered: remember the best for next time, even if this
+       visit keeps the one it started with. */
+    if (!heroPending && heroSrc && !own) heroMem.set(key, { url: heroSrc, photo: heroIsPhoto, wide: heroWide });
+    if (!want || (shown && shown.url === want.url && !!shown.own === !!want.own)) return undefined;
+    // Fully loaded before it's shown, so it never paints in pieces.
+    let dead = false;
+    const img = new window.Image();
+    const show = () => { if (!dead) setShown({ ...want, fade: true }); };
+    img.onload = () => (img.decode ? img.decode().then(show, show) : show());
+    img.onerror = show;
+    img.src = want.url;
+    return () => { dead = true; };
+  }, [key, override?.image, heroSrc, heroIsPhoto, heroWide, heroPending, heroTimedOut, shown]);
+  const shownSrc = shown?.url || null;
+  const shownIsPhoto = !!shown?.photo;
+
   /* Default framing depends on what kind of picture we ended up with. Wide
      header art is already composed for a band, so it centres. A square avatar
      has to be pushed up onto the face — that's what HERO_FOCUS is for. */
-  const autoFocusY = (spData?.header || profile?.header) ? 50 : parseFloat(HERO_FOCUS);
+  const autoFocusY = shown?.wide ? 50 : parseFloat(HERO_FOCUS);
   const frame = draft || override || { focusX: 50, focusY: autoFocusY, zoom: 1 };
 
   const saveHeader = useCallback(async (next) => {
     setOverride(next);
+    if (headersSnapshot && key) headersSnapshot = { ...headersSnapshot, [key]: next };
     const a = api();
     if (!a?.setArtistHeader || !key) return;
     try {
@@ -1173,7 +1252,7 @@ export default function ArtistPage({
   }, [editing, frame, imgAspect, sizeByWidth, override, saveHeader]);
 
   useEffect(() => {
-    if (!heroSrc || typeof window === 'undefined') { setImgAspect(null); return undefined; }
+    if (!shownSrc || typeof window === 'undefined') { setImgAspect(null); return undefined; }
     let dead = false;
     const img = new window.Image();
     img.onload = () => {
@@ -1181,9 +1260,9 @@ export default function ArtistPage({
       setImgAspect(img.naturalWidth / img.naturalHeight);
     };
     img.onerror = () => { if (!dead) setImgAspect(null); };
-    img.src = heroSrc;
+    img.src = shownSrc;
     return () => { dead = true; };
-  }, [heroSrc]);
+  }, [shownSrc]);
 
   /* ---- Artist profile (photo, genres) ---------------------------------- */
   useEffect(() => {
@@ -1322,7 +1401,7 @@ export default function ArtistPage({
     return () => { dead = true; };
   }, [spId]);
   /* ---- Page wash -------------------------------------------------------
-   * Sampled from `heroSrc` — the SAME image the header ends up displaying,
+   * Sampled from `shownSrc` — the SAME image the header ends up displaying,
    * override and all.
    *
    * This used to sample `profile.image || artist.art`, which is only the last
@@ -1332,16 +1411,16 @@ export default function ArtistPage({
    * pulled from an orange album cover you never see. One source, one colour. */
   const [pageTheme, setPageTheme] = useState(null);
   useEffect(() => {
-    if (!heroSrc) { setPageTheme(null); return undefined; }
+    if (!shownSrc) { setPageTheme(null); return undefined; }
     let dead = false;
     /* A failed read resolves to a neutral theme rather than throwing, so it
        has to be recognised — otherwise one bad sample repaints the page black
        and it stays that way. */
-    sampleImageTheme(heroSrc)
+    sampleImageTheme(shownSrc)
       .then((t) => { if (!dead && !isFallbackTheme(t)) setPageTheme(t); })
       .catch(() => {});
     return () => { dead = true; };
-  }, [heroSrc]);
+  }, [shownSrc]);
 
   // Fixed: the colour you picked, exactly, as on album pages.
   // Dark mode: the app's own dark under the photo, nothing taken from it.
@@ -1354,7 +1433,6 @@ export default function ArtistPage({
   const wash = darkPage ? DARK.page : fixedPage
     ? theme.detailColor
     : pageWash(pageTheme ? recordWashSource(pageTheme) : NEUTRAL_PAGE);
-  const deep = darkPage ? DARK.page : fixedPage ? theme.detailColor : pageTheme ? pageTheme.wash : '10, 10, 14';
   const pageAcc = pageTheme ? pageTheme.accent : NEUTRAL_PAGE;
   const pageAccUI = readableAccent(pageAcc);
   /* The playing song is marked in your accent (Settings → Color), not the
@@ -1662,6 +1740,8 @@ export default function ArtistPage({
           display: inline-flex; align-items: center; justify-content: center; background: none; color: rgba(255,255,255,0.7);
           transition: color 0.14s ease; }
         .apx-bar-glyph:hover, .apx-bar-glyph[aria-expanded="true"] { color: #fff; }
+        @keyframes apxHeroIn { from { opacity: 0; } to { opacity: 1; } }
+        @media (prefers-reduced-motion: reduce) { @keyframes apxHeroIn { from { opacity: 1; } to { opacity: 1; } } }
         .apx-bar-follow { flex-shrink: 0; height: 32px; padding: 0 15px; border-radius: var(--r-ctl-m, 10px); cursor: pointer; background: none;
           border: 1px solid rgba(255,255,255,0.45); color: #fff; font: inherit; font-size: 13px; font-weight: 700; white-space: nowrap;
           transition: border-color 0.14s ease; }
@@ -1712,10 +1792,13 @@ export default function ArtistPage({
               own once the hero has gone. The search panel has its own back
               (the crumb), so the embedded view doesn't. */}
           {!embedded ? <BackBtn onClick={onBack} style={{ position: 'absolute', top: 14, left: 16, zIndex: 4 }} /> : null}
-          <div aria-hidden style={{
+          <div aria-hidden key={shownSrc || 'none'} style={{
             position: 'absolute', inset: 0,
-            backgroundImage: heroSrc
-              ? `url("${String(heroSrc).replace(/"/g, '%22')}")`
+            /* Fades in when it arrives during the visit; a remembered one is
+               simply there. */
+            animation: shown?.fade ? 'apxHeroIn 0.32s ease both' : 'none',
+            backgroundImage: shownSrc
+              ? `url("${String(shownSrc).replace(/"/g, '%22')}")`
               : `linear-gradient(150deg, rgba(${wash},0.85), rgba(${wash},0.3))`,
             backgroundRepeat: 'no-repeat',
             /* Zoom is the background's SIZE, not a transform on the layer.
@@ -1724,12 +1807,12 @@ export default function ArtistPage({
                however far you zoomed. Sized this way, zooming past 100% makes
                the picture genuinely wider than the band — which is what gives
                left/right its slack. Width-driven, so `auto` keeps the aspect. */
-            backgroundSize: heroSrc
+            backgroundSize: shownSrc
               ? (sizeByWidth ? `${Math.round(frame.zoom * 100)}% auto` : `auto ${Math.round(frame.zoom * 100)}%`)
               : 'cover',
             backgroundPosition: `${frame.focusX}% ${frame.focusY}%`,
-            filter: heroSrc && !heroIsPhoto ? 'blur(26px) saturate(1.3)' : 'none',
-            transform: heroSrc && !heroIsPhoto ? 'scale(1.1)' : 'none',
+            filter: shownSrc && !shownIsPhoto ? 'blur(26px) saturate(1.3)' : 'none',
+            transform: shownSrc && !shownIsPhoto ? 'scale(1.1)' : 'none',
             transition: dragRef.current ? 'none' : 'background-size 0.16s ease',
           }} />
           <div aria-hidden style={{
@@ -1817,7 +1900,8 @@ export default function ArtistPage({
         {/* ---- Body ---- */}
         <div style={{
           position: 'relative', paddingBottom: 60, minHeight: `calc(100% - ${heroH}px)`,
-          background: `linear-gradient(180deg, rgba(${wash},0.88) 0%, rgba(${wash},0.5) 16%, rgba(${wash},0.3) 44%, rgba(${wash},0.24) 100%), rgba(${deep},0.78)`,
+          // One color under the photo, top to bottom: the photo's, yours, or Dark mode's.
+          background: `rgb(${wash})`,
         }}>
 
           {/* Action bar. Sticks once the hero is gone and takes the name. */}
@@ -1830,7 +1914,7 @@ export default function ArtistPage({
                and the browser nudges the scroll back when the bar sticks,
                which then un-sticks it: the stutter. */
             boxSizing: 'border-box', height: stuck ? 56 : 88, marginBottom: stuck ? 32 : 0,
-            background: stuck ? `rgb(${deep})` : 'transparent',
+            background: stuck ? `rgb(${wash})` : 'transparent',
             boxShadow: stuck ? 'inset 0 -1px 0 rgba(var(--st-fg-rgb), 0.07)' : 'none',
             transition: 'background 0.2s ease, box-shadow 0.2s ease',
           }}>

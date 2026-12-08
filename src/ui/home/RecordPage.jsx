@@ -95,9 +95,8 @@ function TrackRows({ count, renderRow, className, empty }) {
    album or playlist saves. Search's album view (InstantSearch) is the same
    design in a panel.
 
-   Colour: the cover's wash fades down from the top over the record's deep
-   shade. Dark mode is the app's black with a faint tint of the cover behind
-   the title. Immerse draws its moving field behind the page instead
+   Colour: the whole page is the cover's colour, top to bottom. Dark mode is
+   the app's black. Immerse draws its moving field behind the page instead
    (LibraryPage), so the page itself goes clear. */
 
 /** True for a title written in capitals ("BLONDE", "DAMN."), not one that
@@ -110,7 +109,6 @@ export function isAllCaps(t) {
 const CSS = `
 .rp { position: relative; flex: 1; min-width: 0; min-height: 0; height: 100%; overflow: hidden; color: #fff; }
 .rp-scroll { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; scrollbar-gutter: auto; }
-.rp-wash { position: absolute; top: 0; left: 0; right: 0; height: 620px; pointer-events: none; }
 .rp-back { position: absolute; top: 14px; left: 14px; z-index: 6; width: 34px; height: 34px; border-radius: 50%; border: none; cursor: pointer;
   display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.32); color: rgba(255,255,255,0.9);
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: background .15s ease; }
@@ -319,9 +317,8 @@ export default function RecordPage({
   data,          // detailData: { kind, title, by, art, customArt, mosaic, tracks }
   tracks,        // after the in-page filter
   wash, deep,
-  tint = null,   // the cover's own colour, for Dark mode's faint tint
   accUI,
-  dark = false,  // Dark mode: the app's black, a faint tint behind the title
+  dark = false,  // Dark mode: the app's black
   immerse = false, // Immerse: the field is drawn behind the page (LibraryPage)
   libDetailKey,
   currentTrack, isPlaying,
@@ -624,16 +621,14 @@ export default function RecordPage({
   /* An all-caps title reads bigger and heavier than the same words in lower
      case: set it a little smaller with a touch of tracking. */
   const title = <h1 className="rp-title">{isAllCaps(data.title) ? <span className="rp-caps">{data.title}</span> : data.title}</h1>;
-  const washBg = immerse ? null
-    : dark ? (tint ? `linear-gradient(180deg, rgba(${tint},0.16) 0%, rgba(${tint},0.06) 50%, rgba(${tint},0) 100%)` : null)
-      : `linear-gradient(180deg, rgba(${wash},0.95) 0%, rgba(${wash},0.62) 38%, rgba(${wash},0.22) 72%, rgba(${wash},0) 100%)`;
+  // The page's one colour: the cover's, or Dark mode's black.
+  const pageRgb = dark ? deep : wash;
 
   return (
     <div className={`rp${dark ? ' is-dark' : ''}${immerse ? ' is-immerse' : ''}`}
-      style={{ '--rp-wash': wash, '--rp-deep': deep, background: immerse ? 'transparent' : `rgb(${deep})` }}>
+      style={{ '--rp-wash': wash, '--rp-deep': pageRgb, background: immerse ? 'transparent' : `rgb(${pageRgb})` }}>
       <style>{CSS}</style>
       <div className={`rp-scroll sth-libscroll${stuck ? ' is-stuck' : ''}`} ref={scrollRef}>
-        {washBg ? <div className="rp-wash" style={{ background: washBg }} /> : null}
         {topBar}
         <div className="rp-head">
           {cover()}

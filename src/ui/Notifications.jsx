@@ -110,7 +110,7 @@ export default function NotificationsButton() {
     if (!open) setFocusId(null);
   }, [open]);
 
-  // The compact top bar hid (StudioHome): close with it.
+  // The top bar tucked away in compact mode (StudioHome): close with it.
   useEffect(() => {
     const onHidden = () => setOpen(false);
     window.addEventListener('studio:topbar-hidden', onHidden);

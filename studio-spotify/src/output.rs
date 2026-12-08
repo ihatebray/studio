@@ -15,26 +15,24 @@
 //! * boost (gain past full volume, for quietly mastered tracks) is applied
 //!   to each packet as it is queued, through a peak limiter so the extra
 //!   gain never clips;
-//! * the equalizer (eq.rs) runs on each packet as it is queued, so a
-//!   change is heard from the next packet;
 //! * Spotify's 44.1 kHz is converted to the device's own rate here, with a
 //!   proper band-limited resampler, so rodio's linear one never runs.
 //!
 //! Like the stock backend, audio goes to the sound card and nowhere else.
 
-use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use librespot_playback::audio_backend::{Sink, SinkError, SinkResult};
 use librespot_playback::convert::Converter;
 use librespot_playback::decoder::AudioPacket;
 use librespot_playback::{NUM_CHANNELS, SAMPLE_RATE};
 use rodio::buffer::SamplesBuffer;
+use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::Source;
 use rubato::{FftFixedIn, Resampler};
 
-use crate::eq::{self, Equalizer};
 use crate::spectrum::{Analyser, Levels, BANDS};
 
 /// Packets queued before a write waits. This paces librespot's decoder to
@@ -46,6 +44,12 @@ const DRAIN_POLL: Duration = Duration::from_millis(10);
 /// enough not to underrun on a busy machine. Falls back to the device
 /// default where a fixed size is refused.
 const DEVICE_FRAMES: u32 = 2048;
+/// Playing, with audio queued, and the device hasn't taken any of it for
+/// this long: the device has gone (asleep, unplugged, reset by Windows).
+/// It normally takes a packet every 20 ms or so.
+const STALLED: Duration = Duration::from_secs(2);
+/// With no device to open, how often to look for one again.
+const REOPEN_EVERY: Duration = Duration::from_secs(1);
 
 /// Boost range, as a gain multiplier: 1 is off, 16 is +24 dB.
 pub const MIN_BOOST: f32 = 1.0;
@@ -77,9 +81,6 @@ pub struct Cue {
     /// Track the player is being moved to; only its announcement arms.
     expect: Arc<Mutex<Option<String>>>,
     stale: Arc<AtomicU8>,
-    /// Equalizer settings (None: off), and a count bumped on each change.
-    eq: Arc<Mutex<Option<eq::Settings>>>,
-    eq_changes: Arc<AtomicU32>,
     /// Samples queued for the device that haven't started playing, and the
     /// rate they play at: how far behind the decoder what you hear is.
     queued: Arc<AtomicI64>,
@@ -171,11 +172,6 @@ impl Cue {
         let queued = self.queued.load(Ordering::Relaxed).max(0) as f64 / NUM_CHANNELS as f64;
         // Sped up, the queue plays out faster, so it's that much less behind.
         ((queued + DEVICE_FRAMES as f64) / (rate * self.speed() as f64) * 1000.0) as u64
-    }
-
-    pub fn set_eq(&self, settings: Option<eq::Settings>) {
-        *self.eq.lock().unwrap_or_else(|e| e.into_inner()) = settings;
-        self.eq_changes.fetch_add(1, Ordering::Relaxed);
     }
 
     fn admit(&self) -> bool {
@@ -345,10 +341,60 @@ impl Drop for Chunk {
     }
 }
 
-pub struct CuedSink {
+/// The open sound card: rodio's sink on a stream to the device.
+struct Output {
     // Declared first so it drops first: the sink before the stream it plays on.
     sink: rodio::Sink,
     _stream: rodio::OutputStream,
+    /// The device's name when it was opened, to notice the default moving.
+    device: Option<String>,
+    rate: u32,
+}
+
+/// The system's default output device's name, if there is one.
+fn default_device_name() -> Option<String> {
+    rodio::cpal::default_host().default_output_device()?.name().ok()
+}
+
+/// Opens the default output device. `dead` is set if the device goes away
+/// while open: Windows ends the stream for good when the device is reset
+/// (sleep, a driver restart, a change of default), and it never plays again.
+fn open_output(dead: &Arc<AtomicBool>) -> Result<Output, String> {
+    let device = rodio::cpal::default_host()
+        .default_output_device()
+        .ok_or_else(|| "cannot open the audio output: no output device".to_string())?;
+    let name = device.name().ok();
+    let flag = dead.clone();
+    let on_error = move |e: rodio::cpal::StreamError| {
+        // On Windows any stream error ends the stream's thread; elsewhere
+        // only a missing device is fatal (ALSA reports underruns here too).
+        let fatal = cfg!(windows) || matches!(e, rodio::cpal::StreamError::DeviceNotAvailable);
+        eprintln!("studio-spotify: audio output: {e}");
+        if fatal {
+            flag.store(true, Ordering::Relaxed);
+        }
+    };
+    let fallback = on_error.clone();
+    let mut stream = rodio::OutputStreamBuilder::from_device(device.clone())
+        .and_then(|b| b.with_buffer_size(rodio::cpal::BufferSize::Fixed(DEVICE_FRAMES)).with_error_callback(on_error).open_stream())
+        .or_else(|_| rodio::OutputStreamBuilder::from_device(device).and_then(|b| b.with_error_callback(fallback).open_stream()))
+        .map_err(|e| format!("cannot open the audio output: {e}"))?;
+    stream.log_on_drop(false);
+    let sink = rodio::Sink::connect_new(stream.mixer());
+    sink.pause();
+    let rate = stream.config().sample_rate();
+    Ok(Output { sink, _stream: stream, device: name, rate })
+}
+
+pub struct CuedSink {
+    /// None while no device can be opened: packets are then timed out in
+    /// silence (as `Silence` does) so the player never hangs, and the device
+    /// is looked for again every second.
+    out: Option<Output>,
+    dead: Arc<AtomicBool>,
+    retry_at: Instant,
+    /// librespot has started the output and not stopped it.
+    playing: bool,
     cue: Cue,
     live: Arc<AtomicUsize>,
     volume: f32,
@@ -362,89 +408,137 @@ pub struct CuedSink {
     born: u32,
     /// Levels of input the resampler is still holding, for the next chunk.
     held: Option<([u8; BANDS], f32)>,
-    equalizer: Equalizer,
-    /// The cue's eq_changes when the equalizer was last set.
-    eq_seen: u32,
 }
 
 impl CuedSink {
     /// Opens the default output device, paused until librespot starts it.
     pub fn open(cue: Cue) -> Result<Self, String> {
-        let stream = rodio::OutputStreamBuilder::from_default_device()
-            .and_then(|b| b.with_buffer_size(rodio::cpal::BufferSize::Fixed(DEVICE_FRAMES)).open_stream())
-            .or_else(|_| rodio::OutputStreamBuilder::open_default_stream())
-            .map_err(|e| format!("cannot open the audio output: {e}"))?;
-        let mut stream = stream;
-        stream.log_on_drop(false);
-        let sink = rodio::Sink::connect_new(stream.mixer());
-        sink.pause();
-        let volume = cue.volume();
-        sink.set_volume(volume);
-        let rate = stream.config().sample_rate();
-        let resample = Resample::new(SAMPLE_RATE, rate, NUM_CHANNELS as usize);
-        let rate = if resample.is_some() { rate } else { SAMPLE_RATE };
+        let dead = Arc::new(AtomicBool::new(false));
+        let out = open_output(&dead)?;
         let born = cue.generation.load(Ordering::Relaxed);
-        cue.out_rate.store(rate, Ordering::Relaxed);
-        Ok(Self {
-            sink,
-            _stream: stream,
+        let mut sink = Self {
+            out: None,
+            dead,
+            retry_at: Instant::now(),
+            playing: false,
+            volume: cue.volume(),
             cue,
             live: Arc::default(),
-            volume,
             speed: 1.0,
             analyser: Analyser::new(SAMPLE_RATE),
             limiter: Limiter::new(SAMPLE_RATE),
-            rate,
-            resample,
+            rate: SAMPLE_RATE,
+            resample: None,
             born,
             held: None,
-            equalizer: Equalizer::new(SAMPLE_RATE, NUM_CHANNELS as usize),
-            // Never matches, so the first packet picks up the settings.
-            eq_seen: u32::MAX,
-        })
+        };
+        sink.attach(out);
+        Ok(sink)
+    }
+
+    /// Takes `out` as the device: its rate, the converter to it, and the
+    /// current volume, speed and play state.
+    fn attach(&mut self, out: Output) {
+        self.resample = Resample::new(SAMPLE_RATE, out.rate, NUM_CHANNELS as usize);
+        self.rate = if self.resample.is_some() { out.rate } else { SAMPLE_RATE };
+        self.held = None;
+        self.cue.out_rate.store(self.rate, Ordering::Relaxed);
+        self.volume = self.cue.volume();
+        self.speed = self.cue.speed();
+        out.sink.set_volume(self.volume);
+        out.sink.set_speed(self.speed);
+        if self.playing {
+            out.sink.play();
+        }
+        self.out = Some(out);
+    }
+
+    /// Lets the old device go, with whatever was queued on it (it was never
+    /// going to play), and opens the default one afresh.
+    fn reopen(&mut self, why: &str) {
+        eprintln!("studio-spotify: reopening the audio output ({why})");
+        self.out = None;
+        // Chunks still held by the old device count themselves out of the old
+        // counter as they drop; the new device starts from nothing.
+        self.live = Arc::default();
+        self.dead.store(false, Ordering::Relaxed);
+        match open_output(&self.dead) {
+            Ok(out) => self.attach(out),
+            Err(message) => {
+                eprintln!("studio-spotify: {message}");
+                self.cue.out_rate.store(0, Ordering::Relaxed);
+                self.retry_at = Instant::now() + REOPEN_EVERY;
+            }
+        }
+    }
+
+    /// Reopens the output when the device died, or none is open and it's
+    /// time to look again. `moved` also reopens when the system's default
+    /// device is no longer the one playing (checked on start, not per packet).
+    fn ensure_output(&mut self, moved: bool) {
+        match &self.out {
+            Some(_) if self.dead.load(Ordering::Relaxed) => self.reopen("the device stopped"),
+            Some(out) if moved => {
+                let now = default_device_name();
+                if now.is_some() && now != out.device {
+                    self.reopen("the default device changed");
+                }
+            }
+            None if Instant::now() >= self.retry_at => self.reopen("no device was open"),
+            _ => {}
+        }
     }
 
     fn follow_volume(&mut self) {
+        let Some(out) = &self.out else { return };
         let v = self.cue.volume();
         if v != self.volume {
             self.volume = v;
-            self.sink.set_volume(v);
+            out.sink.set_volume(v);
         }
         let s = self.cue.speed();
         if s != self.speed {
             self.speed = s;
-            self.sink.set_speed(s);
+            out.sink.set_speed(s);
         }
     }
 }
 
 impl Sink for CuedSink {
     fn start(&mut self) -> SinkResult<()> {
+        self.playing = true;
+        self.ensure_output(true);
         self.follow_volume();
-        self.sink.play();
+        if let Some(out) = &self.out {
+            out.sink.play();
+        }
         Ok(())
     }
 
     /// Pause where it is. The stock backend drained the queue first, which is
     /// the half-second that kept playing after pressing pause.
     fn stop(&mut self) -> SinkResult<()> {
-        self.sink.pause();
+        self.playing = false;
+        if let Some(out) = &self.out {
+            out.sink.pause();
+        }
         Ok(())
     }
 
     fn write(&mut self, packet: AudioPacket, converter: &mut Converter) -> SinkResult<()> {
+        self.ensure_output(false);
         self.follow_volume();
         if !self.cue.admit() {
             return Ok(()); // audio from before a skip/seek: dropped
         }
         let samples = packet.samples().map_err(|e| SinkError::OnWrite(e.to_string()))?;
-        let mut samples = converter.f64_to_f32(samples);
-        let changes = self.cue.eq_changes.load(Ordering::Relaxed);
-        if changes != self.eq_seen {
-            self.eq_seen = changes;
-            self.equalizer.set(self.cue.eq.lock().unwrap_or_else(|e| e.into_inner()).as_ref());
+        if self.out.is_none() {
+            // No device: let the packet take as long as it lasts, so the
+            // song moves on (and pause, skip and seek still answer).
+            std::thread::sleep(Duration::from_secs_f64(samples.len() as f64 / f64::from(NUM_CHANNELS as u32 * SAMPLE_RATE)));
+            return Ok(());
         }
-        self.equalizer.process(&mut samples);
+        let mut samples = converter.f64_to_f32(samples);
         // The analyser sees the music before boost, so the visualizer
         // doesn't jump when boost changes.
         let bands = self.analyser.feed(&samples, NUM_CHANNELS as usize);
@@ -467,10 +561,11 @@ impl Sink for CuedSink {
             self.held = Some((bands, reduction));
             return Ok(());
         }
+        let Some(out) = &self.out else { return Ok(()) };
         self.live.fetch_add(1, Ordering::Relaxed);
         let len = samples.len() as i64;
         self.cue.queued.fetch_add(len, Ordering::Relaxed);
-        self.sink.append(Chunk {
+        out.sink.append(Chunk {
             samples: SamplesBuffer::new(NUM_CHANNELS as rodio::ChannelCount, self.rate, samples),
             born,
             generation: self.cue.generation.clone(),
@@ -484,10 +579,23 @@ impl Sink for CuedSink {
         });
         // Pace the decoder. A paused device doesn't drain, but librespot
         // doesn't write while paused, so this can't hold a command up for
-        // longer than one packet.
+        // longer than one packet. A device that has stopped taking audio
+        // while playing has gone: waiting on it held librespot's player
+        // thread for good, so pause, skip and seek did nothing and the song
+        // stayed silent until Studio restarted. It's reopened instead.
+        let mut waiting = self.live.load(Ordering::Relaxed);
+        let mut since = Instant::now();
         while self.live.load(Ordering::Relaxed) > QUEUED {
             self.follow_volume();
             if !self.cue.admit() {
+                break;
+            }
+            let now = self.live.load(Ordering::Relaxed);
+            if now != waiting {
+                waiting = now;
+                since = Instant::now();
+            } else if self.dead.load(Ordering::Relaxed) || (self.playing && since.elapsed() >= STALLED) {
+                self.reopen("the device stopped taking audio");
                 break;
             }
             std::thread::sleep(DRAIN_POLL);

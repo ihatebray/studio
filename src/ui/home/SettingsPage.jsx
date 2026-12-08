@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ago, api } from '../../lib/format.js';
+import { ago } from '../../lib/format.js';
 import { CompactVizPicker } from '../CompactVisualizer.jsx';
 import { SoulseekCredsPanel, SpotifyCredsPanel } from '../StudioOnboarding.jsx';
 import { ToastPositionPicker } from '../Toasts.jsx';
@@ -7,12 +7,12 @@ import { hexToRgb, PlayingBars, rgbToHex } from './common.jsx';
 import { INDICATOR_STYLES, setIndicatorStyle, useIndicatorStyle } from '../../lib/playingIndicator.js';
 import { NP_BAR_DEFAULT, THEME_DEFAULTS } from './constants.js';
 import FontSettings from './FontSettings.jsx';
-import Equalizer from './Equalizer.jsx';
-import { SetHowTo, SetLit, SetRow, SetSeg, SetToggle, SpotifyAccountPanel, StudioColorPicker } from './Settings.jsx';
+import { SetLit, SetRow, SetSeg, SetToggle, SpotifyAccountPanel, StudioColorPicker } from './Settings.jsx';
 import { checkForUpdate, installUpdate, useUpdate } from '../updates.js';
 import Changelog from '../Changelog.jsx';
 import { BlockedSongsControl, BlockedSongsManager, countText as blockedCount } from './BlockedSongs.jsx';
 import { openShortcuts } from './Shortcuts.jsx';
+import { getNotifySound, NOTIFY_SOUNDS, playNotify, setNotifySound } from '../../lib/notifySound.js';
 
 export default function SettingsPage({
   onPreviewLinkCard,
@@ -28,15 +28,14 @@ export default function SettingsPage({
   clearing,
   clearingAll,
   compactMode,
+  compactTopBar,
   compactViz,
   compactVizCover,
   connState,
-  discordAppId,
   discordHideWhenPaused,
   discordPresenceDetail,
   discordPresenceEnabled,
   discordStatus,
-  imgbbApiKey,
   listDensity,
   navStyle,
   npAnimatedBg,
@@ -45,21 +44,17 @@ export default function SettingsPage({
   onClearEverything,
   onClearLibrary,
   onReplayOnboarding,
-  onSetDiscordAppId,
   onSetDiscordHideWhenPaused,
   onSetDiscordPresenceDetail,
   onSetDiscordPresenceEnabled,
-  onSetImgbbApiKey,
   onSetTransitionMode,
   normalization,
   onSetNormalization,
-  eq,
-  eqHeadroom,
-  onSetEq,
   onSpotifyCredsSaved,
   pickAccentFixed,
   pickAccentMode,
   pickCompactMode,
+  pickCompactTopBar,
   pickCompactViz,
   pickListDensity,
   pickNpBarColor,
@@ -90,13 +85,14 @@ export default function SettingsPage({
     font: ['Font', 'The font used across the app. Add your own under My Fonts.'],
     layout: ['Layout', 'How pages, lists and the window are arranged.'],
     library: ['Library', 'Following artists and managing your library.'],
-    audio: ['Audio', 'Playback, volume and the equalizer.'],
+    audio: ['Audio', 'Playback and volume.'],
     system: ['System', 'Updates, the changelog and shortcuts.'],
     connections: ['Connections', 'The accounts and services Studio connects to, and Spotify links.'],
   };
   const indicator = useIndicatorStyle();
   const [tourStep, setTourStep] = useState(0);
   const [blockedOpen, setBlockedOpen] = useState(false);
+  const [notifySound, setNotifySoundState] = useState(getNotifySound);
   const blocked = Array.isArray(theme.srBlocked) ? theme.srBlocked : [];
   const tourCat = tour ? TOUR[tourStep]?.cat : null;
   useEffect(() => { if (tourCat) setSetCat(tourCat); }, [tourCat]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -165,50 +161,50 @@ export default function SettingsPage({
                 </span>
               ) : null}
             </SetRow>
-            <SetRow title="Now Playing bar" note={dark ? darkNote : npAnimatedBg ? 'Turn off Immerse to use this.' : 'The bar along the bottom. Cover Art takes its color from the song playing. Color stays the same.'}>
+            <SetRow title="Now Playing Bar" note={dark ? darkNote : npAnimatedBg ? 'Turn off Immerse to use this.' : 'The bar along the bottom. Cover Art takes its color from the song playing. Color stays the same.'}>
               <span style={{ display: 'contents', ...dim }}>
-                <SetSeg label="Now Playing bar" value={theme.barSurface} onPick={(v) => setThemeKey('barSurface', v)}
-                  options={[['colour', 'Color'], ['cover', 'Cover art']]} />
+                <SetSeg label="Now Playing Bar" value={theme.barSurface} onPick={(v) => setThemeKey('barSurface', v)}
+                  options={[['colour', 'Color'], ['cover', 'Cover Art']]} />
               </span>
               {theme.barSurface === 'colour' && !npAnimatedBg && !dark ? (
-                <span className="sth-set-sub"><StudioColorPicker title="Now Playing bar color" value={npBarColor}
+                <span className="sth-set-sub"><StudioColorPicker title="Now Playing Bar Color" value={npBarColor}
                   onChange={pickNpBarColor} onReset={() => pickNpBarColor(NP_BAR_DEFAULT)} /></span>
               ) : null}
             </SetRow>
-            <SetRow title="Color strip on hover" note={dark ? darkNote : 'Hover the song in the Now Playing bar to pick a color for the record. It’s always in the bar’s … menu too.'} wide={false}>
+            <SetRow title="Color Strip on Hover" note={dark ? darkNote : 'Hover the song in the Now Playing bar to pick a color for the record. It’s always in the bar’s … menu too.'} wide={false}>
               <span style={{ display: 'contents', ...darkDim }}>
-                <SetToggle label="Color strip on hover" on={theme.colourStripHover !== false} onToggle={() => setThemeKey('colourStripHover', theme.colourStripHover === false)} />
+                <SetToggle label="Color Strip on Hover" on={theme.colourStripHover !== false} onToggle={() => setThemeKey('colourStripHover', theme.colourStripHover === false)} />
               </span>
             </SetRow>
-            <SetRow title="Side panel" note={dark ? darkNote : npAnimatedBg ? 'Turn off Immerse to use this.' : 'The Queue, Lyrics and Info panel. Match Bar uses the same background as the Now Playing bar.'}>
+            <SetRow title="Side Panel" note={dark ? darkNote : npAnimatedBg ? 'Turn off Immerse to use this.' : 'The Queue, Lyrics and Info panel. Match Bar uses the same background as the Now Playing bar.'}>
               <span style={{ display: 'contents', ...dim }}>
-                <SetSeg label="Side panel" value={theme.panelSurface} onPick={(v) => setThemeKey('panelSurface', v)}
-                  options={[['black', 'Black'], ['colour', 'Color'], ['cover', 'Cover art'], ['bar', 'Match bar']]} />
+                <SetSeg label="Side Panel" value={theme.panelSurface} onPick={(v) => setThemeKey('panelSurface', v)}
+                  options={[['black', 'Black'], ['colour', 'Color'], ['cover', 'Cover Art'], ['bar', 'Match Bar']]} />
               </span>
               {theme.panelSurface === 'colour' && !npAnimatedBg && !dark ? (
-                <span className="sth-set-sub"><StudioColorPicker title="Panel color" value={rgbToHex(theme.panelColour)}
+                <span className="sth-set-sub"><StudioColorPicker title="Panel Color" value={rgbToHex(theme.panelColour)}
                   onChange={(hex) => { const v = hexToRgb(hex); if (v) setThemeKey('panelColour', v); }}
                   onReset={() => setThemeKey('panelColour', THEME_DEFAULTS.panelColour)} /></span>
               ) : null}
             </SetRow>
-            <SetRow title="Library pages" note={dark ? darkNote : 'Songs, Albums and Artists. Cover Art tints the top of the page. Full Color fills the whole page.'}>
-              <span style={{ display: 'contents', ...darkDim }}>
-                <SetSeg label="Library pages" value={theme.pageSurface} onPick={(v) => setThemeKey('pageSurface', v)}
-                  options={[['off', 'Off'], ['colour', 'Color'], ['cover', 'Cover art'], ['coverFull', 'Full color']]} />
+            <SetRow title="Library Pages" note={dark ? darkNote : npAnimatedBg ? 'Turn off Immerse to use this.' : 'Songs, Albums and Artists. Cover Art fills the page with the color of the song playing. Color uses one you pick.'}>
+              <span style={{ display: 'contents', ...dim }}>
+                <SetSeg label="Library Pages" value={theme.pageSurface === 'colour' ? 'colour' : 'coverFull'} onPick={(v) => setThemeKey('pageSurface', v)}
+                  options={[['coverFull', 'Cover Art'], ['colour', 'Color']]} />
               </span>
-              {theme.pageSurface === 'colour' && !dark ? (
-                <span className="sth-set-sub"><StudioColorPicker title="Library page color" value={rgbToHex(theme.pageColour)}
+              {theme.pageSurface === 'colour' && !npAnimatedBg && !dark ? (
+                <span className="sth-set-sub"><StudioColorPicker title="Library Page Color" value={rgbToHex(theme.pageColour)}
                   onChange={(hex) => { const v = hexToRgb(hex); if (v) setThemeKey('pageColour', v); }}
                   onReset={() => setThemeKey('pageColour', THEME_DEFAULTS.pageColour)} /></span>
               ) : null}
             </SetRow>
-            <SetRow title="Album and playlist pages" note={dark ? darkNote : 'Album, playlist and artist pages. Cover Art follows each page’s cover. Fixed uses one color for all of them.'}>
+            <SetRow title="Album and Playlist Pages" note={dark ? darkNote : 'Album, playlist and artist pages. Cover Art follows each page’s cover. Fixed uses one color for all of them.'}>
               <span style={{ display: 'contents', ...darkDim }}>
-                <SetSeg label="Album and playlist pages" value={theme.detailMode} onPick={(v) => setThemeKey('detailMode', v)}
-                  options={[['cover', 'Cover art'], ['fixed', 'Fixed']]} />
+                <SetSeg label="Album and Playlist Pages" value={theme.detailMode} onPick={(v) => setThemeKey('detailMode', v)}
+                  options={[['cover', 'Cover Art'], ['fixed', 'Fixed']]} />
               </span>
               {theme.detailMode === 'fixed' && !dark ? (
-                <span className="sth-set-sub"><StudioColorPicker title="Page color" value={rgbToHex(theme.detailColor)}
+                <span className="sth-set-sub"><StudioColorPicker title="Page Color" value={rgbToHex(theme.detailColor)}
                   onChange={(hex) => { const v = hexToRgb(hex); if (v) setThemeKey('detailColor', v); }} /></span>
               ) : null}
             </SetRow>
@@ -221,44 +217,54 @@ export default function SettingsPage({
           <>
             <div className="st-eyebrow sth-set-subhead">Pages</div>
             <div className="sth-set-list">
-              <SetRow title="Home page" note="Show or hide My Spotify’s Home page. Hiding it opens Studio on New Releases and moves album countdowns there.">
-                <SetSeg label="Home page" value={theme.showHome === false ? 'hide' : 'show'} onPick={(v) => setThemeKey('showHome', v === 'show')}
+              <SetRow title="Home Page" note="Show or hide My Spotify’s Home page. Hiding it opens Studio on New Releases and moves album countdowns there.">
+                <SetSeg label="Home Page" value={theme.showHome === false ? 'hide' : 'show'} onPick={(v) => setThemeKey('showHome', v === 'show')}
                   options={[['show', 'Show'], ['hide', 'Hide']]} />
               </SetRow>
-              <SetRow title="Album songs" note="Show only the songs you own or the whole album from Spotify. Songs you don’t have are dimmed and can still be played or saved.">
-                <SetSeg label="Album songs" value={theme.albumSongs === 'full' ? 'full' : 'owned'} onPick={(v) => setThemeKey('albumSongs', v)}
-                  options={[['owned', 'Songs you own'], ['full', 'Whole album']]} />
+              <SetRow title="Album Songs" note="Show only the songs you own or the whole album from Spotify. Songs you don’t have are dimmed and can still be played or saved.">
+                <SetSeg label="Album Songs" value={theme.albumSongs === 'full' ? 'full' : 'owned'} onPick={(v) => setThemeKey('albumSongs', v)}
+                  options={[['owned', 'Songs You Own'], ['full', 'Whole Album']]} />
               </SetRow>
             </div>
             <div className="st-eyebrow sth-set-subhead" style={{ marginTop: 32 }}>Lists</div>
             <div className="sth-set-list">
-              <SetRow title="List density" note="Row height in Songs, albums and playlists. Compact fits more rows on screen.">
-                <SetSeg label="List density" value={listDensity} onPick={pickListDensity}
+              <SetRow title="List Density" note="Row height in Songs, albums and playlists. Compact fits more rows on screen.">
+                <SetSeg label="List Density" value={listDensity} onPick={pickListDensity}
                   options={[['compact', 'Compact'], ['default', 'Default'], ['roomy', 'Roomy']]} />
               </SetRow>
-              <SetRow title="Playing indicator" note="What marks the song playing in every list. It holds still while paused.">
-                <SetSeg label="Playing indicator" value={indicator} onPick={setIndicatorStyle}
+              <SetRow title="Playing Indicator" note="What marks the song playing in every list. It holds still while paused.">
+                <SetSeg label="Playing Indicator" value={indicator} onPick={setIndicatorStyle}
                   options={INDICATOR_STYLES.map(([id, name]) => [id, name, <PlayingBars key={id} kind={id} playing={indicator === id} />])} />
               </SetRow>
-              <SetRow title="Date added column" note="Shows when each song was added to your library." wide={false}>
-                <SetToggle label="Date added column" on={showDateAdded} onToggle={toggleDateAdded} />
+              <SetRow title="Date Added Column" note="Shows when each song was added to your library." wide={false}>
+                <SetToggle label="Date Added Column" on={showDateAdded} onToggle={toggleDateAdded} />
               </SetRow>
-              <SetRow title="Play counts in lists" note="Adds a Plays column to album and artist pages. Plays are counted either way." wide={false}>
-                <SetToggle label="Play counts in lists" on={showPlayCounts} onToggle={toggleShowPlayCounts} />
+              <SetRow title="Play Counts in Lists" note="Adds a Plays column to album and artist pages. Plays are counted either way." wide={false}>
+                <SetToggle label="Play Counts in Lists" on={showPlayCounts} onToggle={toggleShowPlayCounts} />
               </SetRow>
             </div>
             <div className="st-eyebrow sth-set-subhead" style={{ marginTop: 32 }}>Window</div>
             <div className="sth-set-list">
-              <SetRow title="Window layout" note="Compact gives the whole window to the page you’re on. Move to the top or left edge to bring back the top bar or library. Switch with Ctrl+Shift+C.">
-                <SetSeg label="Window layout" value={compactMode ? 'compact' : 'standard'} onPick={(v) => pickCompactMode(v === 'compact')}
+              <SetRow title="Window Layout" note="Compact tucks the library away and gives its space to the page you’re on. Move to the left edge to bring it back. Switch with Ctrl+Shift+C.">
+                <SetSeg label="Window Layout" value={compactMode ? 'compact' : 'standard'} onPick={(v) => pickCompactMode(v === 'compact')}
                   options={[['standard', 'Standard'], ['compact', 'Compact']]} />
               </SetRow>
-              <SetRow title="Active tab marker" note="How the sidebar shows which tab you’re on.">
-                <SetSeg label="Active tab marker" value={navStyle === 'glow' ? 'chip' : navStyle} onPick={setNavStylePref}
+              <SetRow title="Active Tab Marker" note="How the sidebar shows which tab you’re on.">
+                <SetSeg label="Active Tab Marker" value={navStyle === 'glow' ? 'chip' : navStyle} onPick={setNavStylePref}
                   options={[['chip', 'Chip'], ['bar', 'Bar'], ['underline', 'Underline'], ['dot', 'Dot']]} />
               </SetRow>
-              <SetRow title="Notifications" note="Where notifications appear. Own Lane makes room so they never cover anything. Hover one to keep it open.">
-                <ToastPositionPicker />
+            </div>
+            <div className="st-eyebrow sth-set-subhead" style={{ marginTop: 32 }}>Compact Mode</div>
+            <div className="sth-set-list">
+              <SetRow title="Top Bar" note="Show on Hover hides it until you move to the top edge, and the page moves down to make room. It stays while friends, a chat or notifications are open.">
+                <SetSeg label="Top Bar" value={compactTopBar === 'hover' ? 'hover' : 'always'} onPick={pickCompactTopBar}
+                  options={[['always', 'Always Show'], ['hover', 'Show on Hover']]} />
+              </SetRow>
+              <SetRow title="Bar Visualizer" note="Fills the middle of the Now Playing bar. Holds still while paused.">
+                <CompactVizPicker value={compactViz} onPick={pickCompactViz} palette={npWashTheme?.palette} accent={rawAccent} coverColours={compactVizCover} />
+              </SetRow>
+              <SetRow title="Colors From the Cover" note="Draws the visualizer in the colors of the album playing. Turn it off to draw it in white." wide={false}>
+                <SetToggle label="Colors From the Cover" on={compactVizCover} onToggle={toggleCompactVizCover} />
               </SetRow>
             </div>
             <div className="st-eyebrow sth-set-subhead" style={{ marginTop: 32 }}>Now Playing Bar</div>
@@ -273,13 +279,14 @@ export default function SettingsPage({
                 </span>
               </SetRow>
             </div>
-            <div className="st-eyebrow sth-set-subhead" style={{ marginTop: 32 }}>Compact mode</div>
+            <div className="st-eyebrow sth-set-subhead" style={{ marginTop: 32 }}>Notifications</div>
             <div className="sth-set-list">
-              <SetRow title="Compact bar visualizer" note="Fills the middle of the bar in compact mode. Holds still while paused.">
-                <CompactVizPicker value={compactViz} onPick={pickCompactViz} palette={npWashTheme?.palette} accent={rawAccent} coverColours={compactVizCover} />
+              <SetRow title="Position" note="Where notifications appear. Own Lane makes room so they never cover anything. Hover one to keep it open.">
+                <ToastPositionPicker />
               </SetRow>
-              <SetRow title="Visualizer colors from the cover" note="Uses the colors of the album playing. Turn it off to draw it in white." wide={false}>
-                <SetToggle label="Visualizer colors from the cover" on={compactVizCover} onToggle={toggleCompactVizCover} />
+              <SetRow title="Sound" note="Plays when a friend sends you a message or a song, or wants to be friends. Quiet while you’re on Do Not Disturb.">
+                <SetSeg label="Notification Sound" value={notifySound} options={NOTIFY_SOUNDS}
+                  onPick={(v) => { setNotifySound(v); setNotifySoundState(v); if (v !== 'off') playNotify('message', { sound: v, force: true }); }} />
               </SetRow>
             </div>
           </>
@@ -334,8 +341,8 @@ export default function SettingsPage({
             <div className="st-eyebrow sth-set-subhead">Playback</div>
             <div className="sth-set-list">
               {onSetTransitionMode ? (
-                <SetRow title="Gapless playback" note="Removes the silence between songs. Great for live albums and mixes." wide={false}>
-                  <SetToggle label="Gapless playback" on={transitionMode === 'gapless'}
+                <SetRow title="Gapless Playback" note="Removes the silence between songs. Great for live albums and mixes." wide={false}>
+                  <SetToggle label="Gapless Playback" on={transitionMode === 'gapless'}
                     onToggle={() => onSetTransitionMode(transitionMode === 'gapless' ? 'none' : 'gapless')} />
                 </SetRow>
               ) : null}
@@ -354,18 +361,6 @@ export default function SettingsPage({
                         options={[['quiet', 'Quiet'], ['normal', 'Normal'], ['loud', 'Loud']]} />
                     </span>
                   </SetRow>
-                </div>
-              </>
-            ) : null}
-            {onSetEq && eq ? (
-              <>
-                <div className="st-eyebrow sth-set-subhead" style={{ marginTop: 32 }}>Equalizer</div>
-                <div className="sth-set-list">
-                  <SetRow title="Equalizer" note="Shapes the sound of local files and Spotify songs alike. Raising a band lowers everything else a little, so nothing distorts." wide={false}>
-                    <SetToggle label="Equalizer" on={eq.on} onToggle={() => onSetEq({ ...eq, on: !eq.on })} />
-                  </SetRow>
-                  <Equalizer gains={eq.gains} headroomDb={eqHeadroom} disabled={!eq.on}
-                    onChange={(gains) => onSetEq({ ...eq, gains })} />
                 </div>
               </>
             ) : null}
@@ -435,53 +430,23 @@ export default function SettingsPage({
                   </span>
                 </div>
                 <div className="sth-set-list">
-                  <SetRow title="Rich presence" wide={false}
+                  <SetRow title="Rich Presence" wide={false}
                     note={discordPresenceEnabled
                       ? (discordStatus?.unavailable ? 'This build is missing the Discord module.'
                         : discordStatus?.connected ? 'Connected. Your profile shows what you’re playing.'
                           : 'Waiting for the Discord desktop app.')
                       : 'Show the song playing on your Discord profile.'}>
-                    <SetToggle label="Rich presence" on={discordPresenceEnabled} onToggle={() => onSetDiscordPresenceEnabled(!discordPresenceEnabled)} />
+                    <SetToggle label="Rich Presence" on={discordPresenceEnabled} onToggle={() => onSetDiscordPresenceEnabled(!discordPresenceEnabled)} />
                   </SetRow>
                   {onSetDiscordHideWhenPaused ? (
-                    <SetRow title="Hide when paused" note="Clears your Discord status while paused." wide={false}>
-                      <SetToggle label="Hide when paused" on={discordHideWhenPaused} onToggle={() => onSetDiscordHideWhenPaused(!discordHideWhenPaused)} />
+                    <SetRow title="Hide When Paused" note="Clears your Discord status while paused." wide={false}>
+                      <SetToggle label="Hide When Paused" on={discordHideWhenPaused} onToggle={() => onSetDiscordHideWhenPaused(!discordHideWhenPaused)} />
                     </SetRow>
                   ) : null}
                   {discordPresenceEnabled && onSetDiscordPresenceDetail ? (
-                    <SetRow title="Show on your profile" note="The album still shows when someone hovers the cover.">
-                      <SetSeg label="Show on your profile" value={discordPresenceDetail} onPick={setDiscordPresenceDetailSafely}
-                        options={[['full', 'Title, artist, album'], ['basic', 'Title, artist']]} />
-                    </SetRow>
-                  ) : null}
-                  {discordPresenceEnabled ? (
-                    <SetRow title="Application ID" note="Needed for anything to show on Discord. Your profile shows the application’s name.">
-                      <input className="st-input" placeholder="e.g. 1123581321345589144" value={discordAppId}
-                        onChange={(e) => onSetDiscordAppId?.(e.target.value)} spellCheck={false} aria-label="Discord application ID" />
-                      <span className="sth-set-sub">
-                        <SetHowTo label="How do I get an Application ID?">
-                          <ol style={{ margin: 0, paddingLeft: 18, lineHeight: 1.85 }}>
-                            <li>Open the{' '}<button type="button" className="sth-set-link" onClick={() => api()?.openExternal?.('https://discord.com/developers/applications')}>Discord Developer Portal</button>{' '}and sign in.</li>
-                            <li>Click <SetLit>New Application</SetLit> and name it <SetLit>Studio</SetLit>. Your profile shows it as “Listening to Studio”.</li>
-                            <li>Copy the <SetLit>Application ID</SetLit> from General Information and paste it here.</li>
-                          </ol>
-                        </SetHowTo>
-                      </span>
-                    </SetRow>
-                  ) : null}
-                  {discordPresenceEnabled ? (
-                    <SetRow title="imgbb API key" note="Optional. Lets your own cover art show on Discord.">
-                      <input className="st-input" placeholder="From api.imgbb.com" value={imgbbApiKey}
-                        onChange={(e) => onSetImgbbApiKey?.(e.target.value)} spellCheck={false} aria-label="imgbb API key" />
-                      <span className="sth-set-sub">
-                        <SetHowTo label="How do I get an imgbb key?">
-                          <ol style={{ margin: 0, paddingLeft: 18, lineHeight: 1.85 }}>
-                            <li>Open{' '}<button type="button" className="sth-set-link" onClick={() => api()?.openExternal?.('https://api.imgbb.com')}>api.imgbb.com</button>{' '}and sign in. It’s free.</li>
-                            <li>Click <SetLit>Get API key</SetLit> and copy the key.</li>
-                            <li>Paste it here. Each cover is uploaded once.</li>
-                          </ol>
-                        </SetHowTo>
-                      </span>
+                    <SetRow title="Show on Your Profile" note="The album still shows when someone hovers the cover.">
+                      <SetSeg label="Show on Your Profile" value={discordPresenceDetail} onPick={setDiscordPresenceDetailSafely}
+                        options={[['full', 'Title, Artist, Album'], ['basic', 'Title, Artist']]} />
                     </SetRow>
                   ) : null}
                 </div>
@@ -517,15 +482,15 @@ export default function SettingsPage({
                 </SetRow>
                 {theme.streamerMode ? (
                   <>
-                    <SetRow title="Who can request" note="You and your mods always can.">
-                      <SetSeg label="Who can request" value={theme.srWho || 'everyone'} onPick={(v) => setThemeKey('srWho', v)}
-                        options={[['everyone', 'Everyone'], ['subs', 'Subs and VIPs'], ['mods', 'Mods only']]} />
+                    <SetRow title="Who Can Request" note="You and your mods always can.">
+                      <SetSeg label="Who Can Request" value={theme.srWho || 'everyone'} onPick={(v) => setThemeKey('srWho', v)}
+                        options={[['everyone', 'Everyone'], ['subs', 'Subs and VIPs'], ['mods', 'Mods Only']]} />
                     </SetRow>
                     <SetRow title="Cooldown" note="How long each viewer waits between requests. You and your mods never wait.">
                       <SetSeg label="Cooldown" value={Number(theme.srCooldown ?? 60)} onPick={(v) => setThemeKey('srCooldown', v)}
                         options={[[0, 'None'], [30, '30 sec'], [60, '1 min'], [300, '5 min']]} />
                     </SetRow>
-                    <SetRow title="Blocked songs" wide={false}
+                    <SetRow title="Blocked Songs" wide={false}
                       note={blocked.length
                         ? `Chat can’t request ${blockedCount(blocked)}. You can also block a song from its menu.`
                         : 'Songs and artists chat can\u2019t request. You can also block a song from its menu.'}>
@@ -574,7 +539,7 @@ function ChangelogRow() {
 /** Settings → System: every keyboard shortcut. */
 function ShortcutsRow() {
   return (
-    <SetRow title="Keyboard shortcuts" note="Every shortcut in one place. Press ? to open it from anywhere." wide={false}>
+    <SetRow title="Keyboard Shortcuts" note="Every shortcut in one place. Press ? to open it from anywhere." wide={false}>
       <button type="button" className="st-btn st-btn-outline" onClick={openShortcuts}>View Shortcuts</button>
     </SetRow>
   );
@@ -596,7 +561,7 @@ function UpdatesRow() {
     <SetRow title={s.current ? `Studio ${s.current}` : 'Studio'} note={note} wide={false}>
       {s.state === 'ready' || s.state === 'available' ? (
         <button type="button" className="st-btn st-btn-primary" onClick={() => { installUpdate(); }}>
-          {s.state === 'ready' ? 'Restart to update' : 'Download'}
+          {s.state === 'ready' ? 'Restart to Update' : 'Download'}
         </button>
       ) : (
         <button type="button" className="st-btn st-btn-outline" disabled={busy} onClick={() => { checkForUpdate(); }}>
@@ -615,7 +580,7 @@ const TOUR = [
       ['Dark Mode', 'a dark look for every page'],
       ['Immerse', 'a slow gradient from the cover behind the bar, side panel and library'],
       ['Accent', 'the color of buttons, toggles and the progress bar'],
-      ['Bar, Panel and Pages', 'plain, one color or tinted by the cover'],
+      ['Bar, Panel and Pages', 'the cover\u2019s color or one you pick'],
     ] },
   { cat: 'font', mark: true, title: 'Font',
     points: [
@@ -624,10 +589,11 @@ const TOUR = [
     ] },
   { cat: 'layout', mark: true, title: 'Layout',
     points: [
-      ['Pages', 'Home, album and playlist layouts and whether albums show every song'],
+      ['Pages', 'the Home page and whether albums show every song'],
       ['Lists', 'row height, the playing indicator and the Date Added and Plays columns'],
-      ['Window', 'Standard or Compact, the active tab marker and where notifications appear'],
-      ['Compact Mode', 'the visualizer in the bar'],
+      ['Window', 'Standard or Compact, and the active tab marker'],
+      ['Compact Mode', 'the top bar and the visualizer in the bar'],
+      ['Notifications', 'where they appear and the sound they make'],
     ] },
   { cat: 'library', mark: true, title: 'Library',
     points: [
@@ -637,13 +603,12 @@ const TOUR = [
     ] },
   { cat: 'system', mark: true, title: 'System',
     points: [
-      ['Updates', 'your version, update checks and the changelog'],
+      ['Updates', 'your version, update checks, the changelog and shortcuts'],
     ] },
   { cat: 'audio', mark: true, title: 'Audio',
     points: [
       ['Gapless Playback', 'no silence between songs'],
       ['Volume Normalization', 'loud songs turned down to match the rest'],
-      ['Equalizer', 'shape the sound of everything you play'],
     ] },
   { cat: 'connections', mark: true, title: 'Connections',
     points: [

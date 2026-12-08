@@ -20,6 +20,8 @@ function SyncedLyrics({
   onSelectLine,    // (idx) → toggle / extend selection
   onSelectStart,   // (idx) → enter selection mode anchored at idx
   activeColor = null, // "r, g, b": the playing line in this colour instead of white
+  // --- Fullscreen styles ---
+  align = 'left',      // 'left' or 'center'
 }) {
   const containerRef = useRef(null);
   const lineRefs = useRef([]);
@@ -194,11 +196,11 @@ function SyncedLyrics({
               onContextMenu={(e) => { e.preventDefault(); onSelectStart?.(i); }}
               style={{
                 position: 'relative',
-                padding: '8px 8px 8px 14px',
+                padding: align === 'center' ? '8px 14px' : '8px 8px 8px 14px',
                 fontSize,
                 fontWeight: styleWeight,
                 lineHeight,
-                textAlign: 'left',
+                textAlign: align,
                 color: styleColor,
                 opacity: styleOpacity,
                 borderRadius: isSelected ? 8 : 0,

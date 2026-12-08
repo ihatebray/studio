@@ -66,8 +66,6 @@ let volume = null;
  *  changed there. The helper starts with it off, so it's always sent on
  *  'ready'. */
 let leveling = { on: true, pregainDb: 0 };
-/** The equalizer ({ gains, headroomDb }), or null for off. */
-let eq = null;
 
 function write(cmd) {
   if (!proc?.stdin?.writable) return false;
@@ -79,6 +77,10 @@ function write(cmd) {
    asking anyway only got "bad command" back, shown as a playback error, and
    a lyrics wait that ran to its timeout. */
 const HELPER_WANTED = '0.1.1';
+/* The newest helper. 0.1.2 reopens the sound device when it goes away
+   (sleep, a driver reset, a change of default). Older ones stayed stuck
+   silent until Studio restarted. */
+const HELPER_LATEST = '0.1.2';
 let helperVersion = null;
 const versionAtLeast = (v, want) => {
   const a = String(v || '0').split('.').map(Number); const b = want.split('.').map(Number);
@@ -93,11 +95,13 @@ function onLine(line) {
   switch (ev.event) {
     case 'ready':
       helperVersion = ev.version || null;
-      if (!helperIsCurrent()) {
+      if (!versionAtLeast(helperVersion, HELPER_LATEST)) {
         notice({
           key: 'helper-outdated', kind: 'info', source: 'Playback',
           title: 'The Spotify helper is out of date',
-          detail: 'Playback works, but Spotify lyrics need the newer helper. Run npm run setup:spotify in the Studio folder, then restart Studio.',
+          detail: helperIsCurrent()
+            ? 'Playback works, but this helper can go silent after the sound device sleeps or changes, until Studio restarts. Run npm run setup:spotify in the Studio folder, then restart Studio.'
+            : 'Playback works, but Spotify lyrics need the newer helper. Run npm run setup:spotify in the Studio folder, then restart Studio.',
           repeatAfterMs: 24 * 60 * 60 * 1000,
         });
       }
@@ -105,7 +109,6 @@ function onLine(line) {
       if (volume != null) write({ cmd: 'volume', value: volume });
       if (boost !== 1) write({ cmd: 'boost', value: boost });
       write({ cmd: 'leveling', ...leveling });
-      if (eq) write({ cmd: 'eq', ...eq });
       signIn();
       return;
     case 'connected':
@@ -450,13 +453,6 @@ export function registerSpotifyPlayerIpc(ipcMain) {
   ipcMain.handle('spotifyPlayer:leveling', (_e, on, pregainDb = 0) => {
     leveling = { on: !!on, pregainDb: Number.isFinite(Number(pregainDb)) ? Number(pregainDb) : 0 };
     write({ cmd: 'leveling', ...leveling }); // from the next song; a helper not up yet gets it on 'ready'
-    return { ok: true };
-  });
-  ipcMain.handle('spotifyPlayer:eq', (_e, settings) => {
-    const gains = Array.isArray(settings?.gains) ? settings.gains.map(Number) : null;
-    eq = gains && gains.length === 10 && gains.every(Number.isFinite)
-      ? { gains, headroomDb: Number(settings.headroomDb) || 0 } : null;
-    write({ cmd: 'eq', ...(eq || { gains: [] }) }); // at once; a helper not up yet gets it on 'ready'
     return { ok: true };
   });
   ipcMain.handle('spotifyPlayer:volume', (_e, v) => {

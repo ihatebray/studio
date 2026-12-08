@@ -20,29 +20,15 @@ import { ImmerseTooltipLayer } from './sharedUI.jsx';
 import { useFileDrop, DropOverlay } from './ImportDropZone.jsx';
 import WindowControls from './WindowControls.jsx';
 import Changelog from './Changelog.jsx';
+import Trailer, { TRAILER_VERSION } from './Trailer.jsx';
 import { changelogSince } from '../changelog.js';
-import { EQ_BANDS, EQ_Q, EQ_DEFAULT, readEq, eqHeadroomDb } from '../lib/eq.js';
-import { inSession, listenState, onListen, clearListenError, sessionPlay, sessionPause, sessionNext, sessionPrev, sessionSeek, sessionAdd, sessionSeed } from '../lib/listenAlong.js';
+import { inSession, isHost, listenState, onListen, clearListenError, sessionPlay, sessionPause, sessionNext, sessionPrev, sessionSeek, sessionAdd, sessionSeed } from '../lib/listenAlong.js';
+import { publishNow, publicArt, useRelayDiscordId } from '../lib/social.js';
 import { useListenSync } from '../lib/useListenSync.js';
 
 function uid() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
-
-/**
- * Default Discord Application ID baked into the build, used when the
- * user hasn't entered their own. Lets Discord rich presence work
- * zero-setup — toggling the feature on Just Works, broadcasting
- * "Listening to Immerse" with the bundled app's name and assets.
- *
- * Users can still override in Settings (paste their own App ID) if
- * they want their Discord profile to credit a custom application.
- *
- * Set this to your created Discord application's "Application ID"
- * value from discord.com/developers/applications. Leave as empty
- * string to require user-supplied IDs only.
- */
-const DEFAULT_DISCORD_APP_ID = ''; // ← paste your Discord App ID here
 
 function shuffleArray(arr) {
   const a = [...arr];
@@ -119,9 +105,9 @@ function mergeCoverArt(fromDb, batch) {
     if (r.coverArt) {
       // If the DB track had a studio-cover:// URL and we're about to
       // overwrite it with a freshly-parsed data: URI, preserve it in
-      // coverArtLocal so the Discord RPC imgbb uploader can still find it.
+      // coverArtLocal so Discord can still be shown your own cover.
       // Without this, the studio-cover:// URL is lost in-memory for the
-      // duration of the session and the imgbb upload path never triggers.
+      // duration of the session and Discord never gets your cover.
       if (typeof t.coverArt === 'string' && t.coverArt.startsWith('studio-cover://')) {
         next.coverArtLocal = t.coverArt;
       }
@@ -173,6 +159,10 @@ export default function App() {
   // since the last one shown (Settings → Changelog, the same window).
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const [whatsNewData, setWhatsNewData] = useState(null);
+  /* The trailer for one release, played before What's New on the first
+     launch after updating to it (not on later updates, and not on a fresh
+     install, which goes through setup instead). */
+  const [trailerOpen, setTrailerOpen] = useState(false);
 
   useEffect(() => {
     const api = typeof window !== 'undefined' ? window.electronAPI : null;
@@ -194,7 +184,8 @@ export default function App() {
           return;
         }
         setWhatsNewData({ version: currentVersion, versions });
-        setWhatsNewOpen(true);
+        if (currentVersion === TRAILER_VERSION && versions.includes(TRAILER_VERSION)) setTrailerOpen(true);
+        else setWhatsNewOpen(true);
       } catch { /* no overlay on any error */ }
     })();
     return () => { cancelled = true; };
@@ -355,17 +346,8 @@ export default function App() {
    * A DynamicsCompressorNode sits after the gain stage as a safety net
    * for clipping when boost is high; see ensureAnalyser in this file.
    */
-  /* The equalizer (Settings → Audio): { on, gains } (lib/eq.js). Local
-     files run through Web Audio filters (ensureAnalyser), Spotify songs
-     through the helper's copy of them. Both get the same headroom. */
-  const [eq, setEq] = useState(() => {
-    try { return readEq(JSON.parse(window.localStorage.getItem('immerse:eq') || 'null')); } catch { return EQ_DEFAULT; }
-  });
-  const eqHeadroom = useMemo(() => eqHeadroomDb(eq.gains), [eq.gains]);
-  useEffect(() => {
-    try { window.localStorage.setItem('immerse:eq', JSON.stringify(eq)); } catch { /* ignore */ }
-    window.electronAPI?.spotifyPlayerEq?.(eq.on ? { gains: eq.gains, headroomDb: eqHeadroom } : null)?.catch?.(() => {});
-  }, [eq, eqHeadroom]);
+  // The equalizer is gone: forget what an earlier version saved for it.
+  useEffect(() => { try { window.localStorage.removeItem('immerse:eq'); } catch { /* ignore */ } }, []);
 
   const [gainBoost, setGainBoost] = useState(() => {
     try {
@@ -459,23 +441,6 @@ export default function App() {
     } catch { /* ignore */ }
   }, [discordPresenceEnabled]);
 
-  /** Discord application ID — user-provided string from
-   * discord.com/developers/applications. Stored separately from the
-   * toggle so the user can keep it set even when the feature is off.
-   * If left empty, falls back to DEFAULT_DISCORD_APP_ID below so the
-   * feature works out of the box. */
-  const [discordAppId, setDiscordAppId] = useState(() => {
-    try {
-      return (typeof window !== 'undefined' ? window.localStorage.getItem('immerse:discordAppId') : null) || '';
-    } catch { return ''; }
-  });
-  useEffect(() => {
-    try {
-      if (discordAppId.trim()) window.localStorage.setItem('immerse:discordAppId', discordAppId.trim());
-      else window.localStorage.removeItem('immerse:discordAppId');
-    } catch { /* ignore */ }
-  }, [discordAppId]);
-
   // What the presence second line shows: 'full' (Artist · Album) or 'basic'
   // (Artist only). Default full.
   /* Settings → System → Hide when paused. Clears the Discord status while
@@ -496,30 +461,13 @@ export default function App() {
     try { window.localStorage.setItem('immerse:discordPresenceDetail', discordPresenceDetail); } catch { /* ignore */ }
   }, [discordPresenceDetail]);
 
-  /**
-   * imgbb API key for uploading local cover art to a public URL so
-   * Discord's media proxy can fetch it. Free, no OAuth — just sign up
-   * at https://api.imgbb.com and paste the key shown on the dashboard.
-   * Stored separately from the Discord toggle so the user keeps it set
-   * while toggling the feature.
-   */
-  const [imgbbApiKey, setImgbbApiKey] = useState(() => {
-    try {
-      return (typeof window !== 'undefined' ? window.localStorage.getItem('immerse:imgbbApiKey') : null) || '';
-    } catch { return ''; }
-  });
+  /* Rich Presence uses Studio's Discord application, the same one you sign
+     in with (the relay says which), so there's nothing to set up. IDs and
+     image keys an earlier version asked for are forgotten. */
+  const effectiveDiscordAppId = useRelayDiscordId();
   useEffect(() => {
-    try {
-      if (imgbbApiKey.trim()) window.localStorage.setItem('immerse:imgbbApiKey', imgbbApiKey.trim());
-      else window.localStorage.removeItem('immerse:imgbbApiKey');
-    } catch { /* ignore */ }
-  }, [imgbbApiKey]);
-
-  // Effective app ID used for the Discord IPC connection — the user's
-  // value if they set one, otherwise the bundled default. Lets users
-  // override (use their own Discord app, with their own naming and
-  // image assets) but works zero-setup for everyone else.
-  const effectiveDiscordAppId = (discordAppId.trim() || DEFAULT_DISCORD_APP_ID || '').trim();
+    try { ['immerse:discordAppId', 'immerse:imgbbApiKey'].forEach((k) => window.localStorage.removeItem(k)); } catch { /* ignore */ }
+  }, []);
 
   // Opt-in "now playing" toast on track change. Off by default; toggled in
   // Settings via the immerse:nowPlayingToast flag (read live so the toggle
@@ -628,23 +576,6 @@ export default function App() {
 
   const currentTrack = currentIndex >= 0 && queue[currentIndex] ? queue[currentIndex] : null;
 
-  // Easter egg: detect "Fireflies" by Owl City. Normalizes title +
-  // artist (lowercase, strip punctuation/parentheticals) so things like
-  // "Fireflies (Remastered)" or "Owl City feat. ..." still match. When
-  // this is true AND the song is playing, a swarm of fireflies drifts
-  // across the whole window — see FirefliesOverlay below.
-  const isFireflies = useMemo(() => {
-    if (!currentTrack) return false;
-    const norm = (s) => String(s || '')
-      .toLowerCase()
-      .replace(/\(.*?\)|\[.*?\]/g, '')
-      .replace(/[^a-z0-9\s]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-    const title = norm(currentTrack.title);
-    const artist = norm(currentTrack.artist);
-    return title === 'fireflies' && artist.includes('owl city');
-  }, [currentTrack]);
 
   useEffect(() => {
     if (!window.electronAPI?.loadLibrary) {
@@ -811,13 +742,6 @@ export default function App() {
   const dynamicsOnRef = useRef(false);
   const gainBoostRef = useRef(gainBoost);
   gainBoostRef.current = gainBoost;
-  /** The equalizer's nodes: where both elements feed in, the ten filters,
-   *  and the headroom trim after them. Bypassed (input straight to the
-   *  boost stage) while it's off. */
-  const eqNodesRef = useRef(null);
-  const eqOnRef = useRef(false);
-  const eqLiveRef = useRef({ eq, eqHeadroom });
-  eqLiveRef.current = { eq, eqHeadroom };
   /** Per-element crossfade gains. During a crossfade one ramps to 0 while the
    *  other ramps to 1; otherwise both sit at 1. gainARef belongs to element A
    *  (firstElementRef), gainBRef to element B. */
@@ -900,36 +824,14 @@ export default function App() {
 
       // Graph:
       //   A.source → A.xfadeGain ┐
-      //                          ├→ equalizer → boost gain → compressor → limiter → analyser → destination
+      //                          ├→ boost gain → compressor → limiter → analyser → destination
       //   B.source → B.xfadeGain ┘
       // (analyser before destination so visualizers see the boosted signal)
       // With no boost, boost gain → analyser directly: a compressor always
       // colors the sound a little (and adds its own makeup gain), and with
       // nothing boosted there is nothing for it to catch.
-      // The equalizer sits before the boost stage:
-      //   xfade gains → eq input → 10 filters → headroom trim → boost gain
-      // or, while it's off, eq input → boost gain.
-      const eqInput = ctx.createGain();
-      const filters = EQ_BANDS.map((f) => {
-        const bq = ctx.createBiquadFilter();
-        bq.type = 'peaking';
-        bq.frequency.value = f;
-        bq.Q.value = EQ_Q;
-        bq.gain.value = 0;
-        return bq;
-      });
-      const eqTrim = ctx.createGain();
-      filters.reduce((prev, bq) => { prev.connect(bq); return bq; }, eqInput);
-      filters[filters.length - 1].connect(eqTrim);
-      eqTrim.connect(gainNode);
-      const { eq: eqNow, eqHeadroom: trimNow } = eqLiveRef.current;
-      filters.forEach((bq, i) => { bq.gain.value = eqNow.gains[i] || 0; });
-      eqTrim.gain.value = 10 ** (trimNow / 20);
-      eqOnRef.current = eqNow.on;
-      if (!eqNow.on) { eqInput.disconnect(); eqInput.connect(gainNode); }
-      eqNodesRef.current = { input: eqInput, filters, trim: eqTrim };
-      aNodes.gain.connect(eqInput);
-      if (bNodes) bNodes.gain.connect(eqInput);
+      aNodes.gain.connect(gainNode);
+      if (bNodes) bNodes.gain.connect(gainNode);
       dynamicsOnRef.current = gainBoostRef.current > 1;
       gainNode.connect(dynamicsOnRef.current ? compressor : analyser);
       compressor.connect(limiter);
@@ -968,27 +870,6 @@ export default function App() {
       dynamicsOnRef.current = on;
     } catch { /* leave it as it was */ }
   }, []);
-
-  /* The equalizer follows its setting: bands glide to new gains (no
-     clicks while dragging), and off takes the filters out of the path. */
-  useEffect(() => {
-    const nodes = eqNodesRef.current;
-    const ctx = audioCtxRef.current;
-    if (!nodes || !ctx) return;
-    const t = ctx.currentTime;
-    nodes.filters.forEach((bq, i) => {
-      try { bq.gain.setTargetAtTime(eq.gains[i] || 0, t, 0.03); } catch { bq.gain.value = eq.gains[i] || 0; }
-    });
-    const trim = 10 ** (eqHeadroom / 20);
-    try { nodes.trim.gain.setTargetAtTime(trim, t, 0.03); } catch { nodes.trim.gain.value = trim; }
-    if (eqOnRef.current !== eq.on) {
-      try {
-        nodes.input.disconnect();
-        nodes.input.connect(eq.on ? nodes.filters[0] : gainNodeRef.current);
-        eqOnRef.current = eq.on;
-      } catch { /* leave it as it was */ }
-    }
-  }, [eq, eqHeadroom]);
 
   /** Returns the crossfade GainNode belonging to the currently-active element. */
   const activeGainNode = useCallback(() => (
@@ -1092,7 +973,7 @@ export default function App() {
   // exist before the gainBoost effect can apply its value.
   useEffect(() => {
     if (!isPlaying) return;
-    if (!analyserRef.current && (beatReactive || gainBoost > 1 || transitionMode !== 'off' || eq.on)) {
+    if (!analyserRef.current && (beatReactive || gainBoost > 1 || transitionMode !== 'off')) {
       ensureAnalyser();
       // ensureAnalyser created the gain node with value 1; sync to the
       // user's saved boost immediately so they don't hear a quiet first
@@ -1109,7 +990,7 @@ export default function App() {
     if (ctx && analyserRef.current && ctx.state === 'suspended') {
       ctx.resume().catch(() => { /* ignore */ });
     }
-  }, [isPlaying, beatReactive, gainBoost, transitionMode, eq.on, ensureAnalyser]);
+  }, [isPlaying, beatReactive, gainBoost, transitionMode, ensureAnalyser]);
 
   /* The compact-bar visualizer asks for the analyser when a local file plays
      and nothing else has built it. Built mid-song, the context can start
@@ -2044,6 +1925,32 @@ export default function App() {
      it says so here, and the library re-reads from the DB. */
   useEffect(() => window.electronAPI?.onLibraryChanged?.(() => { reloadLibrary(); }), [reloadLibrary]);
 
+  /* ---------- What you're playing, for your friends -------------------
+     Sent when the song, play state or listen along session changes; the
+     relay keeps it from there (lib/social.js). The cover has to be one
+     friends can load, so Studio's own cover files are looked up online. */
+  const [listenTick, setListenTick] = useState(0);
+  useEffect(() => onListen(() => setListenTick((n) => n + 1)), []);
+  useEffect(() => {
+    const t = queue[currentIndex];
+    if (!t) { publishNow(null); return undefined; }
+    let dead = false;
+    const custom = albumCoverOverrides[albumKeyOf(t)];
+    const cover = [custom, t.coverArtUrl, t.albumArtUrl, t.spotifyAlbumImage, t.coverArt].find((u) => /^https:\/\//.test(String(u || ''))) || '';
+    const ls = listenState();
+    const live = inSession();
+    const host = live && !isHost() ? (ls.session?.members || []).find((m) => m.host)?.name || '' : '';
+    const base = { title: t.title || 'Unknown song', artist: t.artist || '', album: t.album || '', durationMs: Math.round((t.duration || 0) * 1000), spotifyId: spotifyIdOf(t) || t.spotifyId || '' };
+    const send = (art) => {
+      if (dead) return;
+      publishNow({ song: { ...base, art }, pos: Math.round((audioRef.current?.currentTime ?? getPlaybackTime() ?? 0) * 1000), playing: isPlaying, session: live ? ls.code : '', along: host });
+    };
+    if (cover) send(cover);
+    else publicArt({ ...base, cover: custom || t.coverArt || '' }).then(send).catch(() => send(''));
+    return () => { dead = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queue[currentIndex]?.id, isPlaying, listenTick]);
+
   /* ---------- Discord rich presence ---------------------------------- */
 
   /**
@@ -2083,7 +1990,7 @@ export default function App() {
   // avoids re-hitting the network on replay. `''` means "looked up and
   // got nothing"; absence means "haven't tried yet".
   const discordArtworkCacheRef = useRef(new Map());
-  // imgbb uploads in progress (key → promise), and the song's newest activity.
+  // Cover uploads and lookups in progress (key → promise), and the song's newest activity.
   const discordUploadsRef = useRef(new Map());
   const discordPayloadRef = useRef(null);
   const discordHoldUntilRef = useRef(0); // until when a new song waits for its cover
@@ -2124,7 +2031,7 @@ export default function App() {
     discordWallStartRef.current = Date.now() - (liveCurrentTime * 1000);
     /* The cover Discord shows. Its media proxy only fetches public http(s)
        URLs, so local art (embedded, or a custom cover you set, both kept as
-       studio-cover:// files) goes up to imgbb first and is shown from there.
+       studio-cover:// files) is shown from its copy on your relay.
        A custom album cover comes first: it's the one you chose. */
     const isPublicHttpUrl = (s) => typeof s === 'string' && /^https?:\/\/[^\s]+$/i.test(s);
     const isStudio = (s) => typeof s === 'string' && s.startsWith('studio-cover://');
@@ -2140,26 +2047,25 @@ export default function App() {
       /* The song's own saved cover comes first: it's what Studio shows for
          it, including a cover you changed it to. Main tells the two kinds
          apart (discord:resolveCoverUrl): a saved copy of the Spotify cover is
-         shown from Spotify, no key needed; a cover you set goes up through
-         imgbb. If that can't happen (no key, or the upload fails), the web
-         cover, or the cover lookup, stands in. mergeCoverArt keeps the
+         shown from Spotify; a cover you set is shown from its copy on your
+         relay. If that can't happen (signed out, or the upload fails), the
+         web cover, or the cover lookup, stands in. mergeCoverArt keeps the
          studio-cover:// path in coverArtLocal when it swaps coverArt for a
          freshly parsed data: URI. */
       const ownArt = [t.coverArtLocal, t.coverArt].find(isStudio) || null;
       if (ownArt) return { studioUrl: ownArt, publicUrl: '', fallbackUrl: webUrl };
       return { studioUrl: null, publicUrl: webUrl, fallbackUrl: '' };
     };
-    const effectiveImgbbApiKey = (imgbbApiKey || '').trim();
     const { studioUrl, publicUrl: localCoverUrl, fallbackUrl } = artFor(track);
-    const imgurKey = studioUrl ? `imgur:${studioUrl}` : null;
-    const cachedImgur = imgurKey ? (discordArtworkCacheRef.current.get(imgurKey) || '') : '';
+    const ownKey = studioUrl ? `own:${studioUrl}` : null;
+    const cachedOwn = ownKey ? (discordArtworkCacheRef.current.get(ownKey) || '') : '';
 
     // Songs with no public art: the cover lookup (Spotify's link preview for
     // Spotify songs, then iTunes by artist, album and title). Never for
-    // local or custom art: those only ever go through imgbb.
+    // local or custom art: those are only ever shown from your relay.
     const cacheKey = `${(track.artist || '').trim()}|${(track.album || '').trim()}|${(track.title || '').trim()}`.toLowerCase();
     const cachedRemote = studioUrl ? '' : discordArtworkCacheRef.current.get(cacheKey);
-    const coverArtUrl = localCoverUrl || cachedImgur || cachedRemote || '';
+    const coverArtUrl = localCoverUrl || cachedOwn || cachedRemote || '';
     const payload = {
       title: track.title || 'Unknown song',
       artist: track.artist || '',
@@ -2188,8 +2094,8 @@ export default function App() {
       api.discordSetActivity(cur.payload).catch(() => { /* ignore */ });
     };
 
-    // No key needed to ask: a saved copy of a Spotify cover resolves without one.
-    const uploading = !!(studioUrl && !cachedImgur && api.discordResolveCoverUrl);
+    // A saved copy of a Spotify cover resolves even while signed out.
+    const uploading = !!(studioUrl && !cachedOwn && api.discordResolveCoverUrl);
     /* Its cover is being looked up (a song with no art of its own): worth
        waiting for too, so the song reaches Discord once, with its cover,
        instead of twice. Discord only takes about five updates per 20s. */
@@ -2234,14 +2140,14 @@ export default function App() {
       return p;
     };
 
-    /* Upload to imgbb: once per image (main keeps the result on disk by the
-       image's hash); a failure is tried again on a later play. */
+    /* A public copy of the cover: once per image (main keeps the answer on
+       disk); a failure is tried again on a later play. */
     const upload = (url) => {
-      const key = `imgur:${url}`;
+      const key = `own:${url}`;
       const known = discordArtworkCacheRef.current.get(key);
       if (known) return Promise.resolve(known);
       if (discordUploadsRef.current.has(key)) return discordUploadsRef.current.get(key);
-      const p = api.discordResolveCoverUrl({ studioUrl: url, clientId: effectiveImgbbApiKey })
+      const p = api.discordResolveCoverUrl({ studioUrl: url })
         .then((res) => {
           const u = res?.url || '';
           if (u) discordArtworkCacheRef.current.set(key, u);
@@ -2255,7 +2161,7 @@ export default function App() {
     if (uploading) {
       upload(studioUrl).then((uploaded) => {
         if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
-        // Couldn't go up (no key, or a failed upload): the song's web cover
+        // Couldn't go up (signed out, or a failed upload): the song's web cover
         // stands in, or for a Spotify song, the cover lookup.
         const url = uploaded || fallbackUrl;
         if (!url && spotifyIdOf(track) && api.discordLookupArtwork) lookupCover(track).then(({ url: found }) => pushLate(found));
@@ -2305,7 +2211,7 @@ export default function App() {
     // frame and would spam Discord. Track changes and play/pause both
     // re-anchor on their own; seekNonce covers user seeks within a song.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queue[currentIndex]?.id, queue[currentIndex]?.coverArt, isPlaying, seekNonce, discordPresenceEnabled, effectiveDiscordAppId, discordPresenceDetail, discordHideWhenPaused, albumCoverOverrides, imgbbApiKey]);
+  }, [queue[currentIndex]?.id, queue[currentIndex]?.coverArt, isPlaying, seekNonce, discordPresenceEnabled, effectiveDiscordAppId, discordPresenceDetail, discordHideWhenPaused, albumCoverOverrides]);
 
   /**
    * Clear the entire library. `deleteFiles=true` also trashes audio files the
@@ -3085,7 +2991,7 @@ export default function App() {
         </div>
       ) : null}
 
-      {/* StudioShell is the entire view layer: onboarding → home → fullscreen overlay. */}
+      {/* StudioShell is the entire view layer: onboarding → home. */}
       <StudioShell
         library={library}
         onClearLibrary={clearLibrary}
@@ -3134,9 +3040,6 @@ export default function App() {
         onSetTransitionMode={setTransitionMode}
         normalization={normalization}
         onSetNormalization={setNormalization}
-        eq={eq}
-        eqHeadroom={eqHeadroom}
-        onSetEq={setEq}
         onUpdateTrackMetadata={updateTrackMetadata}
         onRemoveFromLibrary={removeTracksFromLibrary}
         onToggleFavorite={toggleFavorite}
@@ -3147,8 +3050,6 @@ export default function App() {
         onSetAlbumCover={handleSetAlbumCover}
         discordPresenceEnabled={discordPresenceEnabled}
         onSetDiscordPresenceEnabled={setDiscordPresenceEnabled}
-        discordAppId={discordAppId}
-        onSetDiscordAppId={setDiscordAppId}
         discordPresenceDetail={discordPresenceDetail}
         onSetDiscordPresenceDetail={setDiscordPresenceDetail}
         discordHideWhenPaused={discordHideWhenPaused}
@@ -3162,8 +3063,6 @@ export default function App() {
         onRemoveFromQueue={removeFromQueue}
         onRestoreToQueue={restoreToQueue}
         onClearQueue={clearQueue}
-        imgbbApiKey={imgbbApiKey}
-        onSetImgbbApiKey={setImgbbApiKey}
         uiFontId={uiFontId}
         onSetUiFontId={setUiFontId}
       />
@@ -3185,6 +3084,7 @@ export default function App() {
           app-shell notification path. Pinned to bottom-right above the
           player chrome. */}
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      {trailerOpen ? <Trailer onDone={() => { setTrailerOpen(false); setWhatsNewOpen(true); }} /> : null}
       {/* What's new: shown once after each update. */}
       {whatsNewOpen && whatsNewData ? (
         <Changelog
@@ -3194,12 +3094,8 @@ export default function App() {
           onClose={dismissWhatsNew}
         />
       ) : null}
-      {/* Easter egg — fireflies drift across the window while "Fireflies"
-          by Owl City plays. Pure decoration; pointer-events disabled so
-          it never blocks the UI. */}
-      <FirefliesOverlay active={isFireflies && isPlaying} />
       {/* Drag-and-drop import indicator. Last real child of App's root so it
-          layers over onboarding, home and the fullscreen overlay alike, and
+          layers over onboarding and home alike, and
           renders nothing unless a drag is in flight or an import is running.
           Neutral accent: the cover theme is derived inside StudioShell and
           isn't in scope here. */}
@@ -3210,174 +3106,4 @@ export default function App() {
     </ToastContext.Provider>
   );
 }
-
-/**
- * FirefliesOverlay — full-window swarm of glowing fireflies, shown as an
- * easter egg while "Fireflies" by Owl City plays.
- *
- * Implementation notes:
- *   - Canvas-based for smooth 60fps particle motion without thrashing
- *     React. The component only re-renders when `active` flips; all the
- *     animation happens imperative inside a rAF loop on the canvas.
- *   - ~32 particles (medium swarm). Each drifts with gentle sinusoidal
- *     motion, blinks its glow on its own cycle (real fireflies pulse,
- *     they don't shine steadily), and varies in size/brightness.
- *   - Additive blending ('lighter') so overlapping glows build up into
- *     luminous blooms against the dark UI.
- *   - Fades in over ~1.5s when activated and out when deactivated, so it
- *     doesn't pop in/out abruptly on track change.
- *   - pointer-events: none — purely decorative, never blocks clicks.
- *   - Respects the canvas being unmounted: the rAF loop is cancelled and
- *     the canvas cleared on cleanup.
- */
-function FirefliesOverlay({ active }) {
-  const canvasRef = useRef(null);
-  const rafRef = useRef(null);
-  const particlesRef = useRef([]);
-  const globalAlphaRef = useRef(0);   // master fade 0..1
-  const activeRef = useRef(active);
-
-  // Keep the latest `active` readable inside the persistent rAF loop.
-  useEffect(() => { activeRef.current = active; }, [active]);
-
-  // We keep the canvas + loop alive whenever there's ANY visible
-  // firefly alpha — so when `active` turns off, the swarm fades out
-  // gracefully before we tear down. Mount the loop once.
-  const [shouldRender, setShouldRender] = useState(active);
-  useEffect(() => {
-    if (active) setShouldRender(true);
-    // when inactive, shouldRender stays true until fade-out completes
-    // (handled in the loop, which calls setShouldRender(false) at alpha 0)
-  }, [active]);
-
-  useEffect(() => {
-    if (!shouldRender) return undefined;
-    const canvas = canvasRef.current;
-    if (!canvas) return undefined;
-    const ctx = canvas.getContext('2d');
-
-    let width = 0;
-    let height = 0;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-
-    const resize = () => {
-      width = window.innerWidth;
-      height = window.innerHeight;
-      canvas.width = width * dpr;
-      canvas.height = height * dpr;
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    };
-    resize();
-    window.addEventListener('resize', resize);
-
-    // Spawn the swarm if not already populated.
-    const COUNT = 32;
-    if (particlesRef.current.length === 0) {
-      particlesRef.current = Array.from({ length: COUNT }, () => ({
-        x: Math.random() * width,
-        y: Math.random() * height,
-        // base drift velocity (px/sec), slow and dreamy
-        vx: (Math.random() - 0.5) * 18,
-        vy: (Math.random() - 0.5) * 14 - 4, // slight upward bias
-        // wander offsets so motion isn't perfectly linear
-        wanderPhase: Math.random() * Math.PI * 2,
-        wanderSpeed: 0.4 + Math.random() * 0.6,
-        // blink cycle
-        blinkPhase: Math.random() * Math.PI * 2,
-        blinkSpeed: 0.6 + Math.random() * 1.1,
-        radius: 1.4 + Math.random() * 2.2,
-        baseBrightness: 0.5 + Math.random() * 0.5,
-      }));
-    }
-
-    let last = performance.now();
-    const tick = (now) => {
-      const dt = Math.min(0.05, (now - last) / 1000); // clamp big gaps
-      last = now;
-
-      // Master fade toward target.
-      const target = activeRef.current ? 1 : 0;
-      const fadeSpeed = activeRef.current ? 0.7 : 0.9; // per second
-      globalAlphaRef.current += (target - globalAlphaRef.current) * Math.min(1, fadeSpeed * dt * 4);
-      if (!activeRef.current && globalAlphaRef.current < 0.01) {
-        // Fully faded out — stop and unmount.
-        ctx.clearRect(0, 0, width, height);
-        setShouldRender(false);
-        return;
-      }
-
-      ctx.clearRect(0, 0, width, height);
-      ctx.globalCompositeOperation = 'lighter';
-
-      const g = globalAlphaRef.current;
-      for (const p of particlesRef.current) {
-        // wander
-        p.wanderPhase += p.wanderSpeed * dt;
-        const wob = Math.sin(p.wanderPhase) * 8;
-        p.x += (p.vx + Math.cos(p.wanderPhase) * 6) * dt;
-        p.y += (p.vy + wob * 0.3) * dt;
-
-        // wrap around edges with a margin so they drift back in
-        const m = 30;
-        if (p.x < -m) p.x = width + m;
-        if (p.x > width + m) p.x = -m;
-        if (p.y < -m) p.y = height + m;
-        if (p.y > height + m) p.y = -m;
-
-        // blink
-        p.blinkPhase += p.blinkSpeed * dt;
-        const blink = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(p.blinkPhase));
-        const alpha = g * p.baseBrightness * blink;
-        if (alpha <= 0.01) continue;
-
-        // glow: radial gradient, warm yellow-green
-        const r = p.radius;
-        const glowR = r * 6;
-        const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, glowR);
-        grad.addColorStop(0, `rgba(200, 255, 130, ${alpha})`);
-        grad.addColorStop(0.25, `rgba(160, 240, 90, ${alpha * 0.5})`);
-        grad.addColorStop(1, 'rgba(140, 220, 70, 0)');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, glowR, 0, Math.PI * 2);
-        ctx.fill();
-
-        // bright core
-        ctx.fillStyle = `rgba(230, 255, 190, ${alpha})`;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, r * 0.7, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      ctx.globalCompositeOperation = 'source-over';
-      rafRef.current = requestAnimationFrame(tick);
-    };
-    rafRef.current = requestAnimationFrame(tick);
-
-    return () => {
-      window.removeEventListener('resize', resize);
-      if (rafRef.current) cancelAnimationFrame(rafRef.current);
-    };
-  }, [shouldRender]);
-
-  if (!shouldRender) return null;
-
-  return (
-    <canvas
-      ref={canvasRef}
-      aria-hidden
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 55, // below toasts (60) and overlays, above the app UI
-        pointerEvents: 'none',
-      }}
-    />
-  );
-}
-
-
-
 

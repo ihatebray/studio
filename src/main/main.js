@@ -67,7 +67,6 @@ import { downloadYoutubeAudioById, searchCandidatesForPicker } from './ytdlpImpo
 import { saveSoulseekCredentials, soulseekCredentialsConfigured, soulseekStatus, soulseekTestConnection, soulseekDisconnect, soulseekSearch, soulseekDownload, soulseekCancelDownload, soulseekSearchLive, soulseekCancelLiveSearch, soulseekBrowseFolder } from './soulseekClient.js';
 import { resolveCoverFilePath, colorFilePath, mimeForCoverPath, storeCoverFromDataUri, mirroredFrom } from './coverArtStore.js';
 import * as discordPresence from './discordPresence.js';
-import { resolveForDiscord as resolveImgurCover } from './coverUploader.js';
 import { fetchGeniusCredits } from './geniusCredits.js';
 import { registerSpotifyPlayerIpc, prepareForReload, helperSearch, helperAlbum, helperArtist, helperDiscography, helperPathfinder, helperLyrics, helperIsCurrent } from './spotifyPlayer.js';
 import { registerSpotifyFeedIpc } from './spotifyFeed.js';
@@ -76,6 +75,7 @@ import { registerFollowsIpc } from './follows.js';
 import { registerCountdownsIpc, releaseMomentFor, onCountdownRelease } from './countdowns.js';
 import { hasPlaceholderTitles } from '../lib/placeholderTitles.js';
 import { registerListeningIpc } from './listening.js';
+import { registerAccountIpc, artFor as accountArt } from './account.js';
 import { registerLoudnessIpc } from './loudness.js';
 import { playablePath } from './convertAudio.js';
 import { notice } from './notices.js';
@@ -191,6 +191,7 @@ registerSpotifyLinkIpc(ipcMain);
 registerFollowsIpc(ipcMain);
 registerCountdownsIpc(ipcMain);
 registerListeningIpc(ipcMain);
+registerAccountIpc(ipcMain);
 registerLoudnessIpc(ipcMain);
 
 /* Save: Get's replacement. Adds the track to the library as a streamed row
@@ -1689,14 +1690,14 @@ ipcMain.handle('discord:lookupArtwork', async (event, query) => {
   }
 });
 
-ipcMain.handle('discord:resolveCoverUrl', async (event, { studioUrl, clientId } = {}) => {
+ipcMain.handle('discord:resolveCoverUrl', async (event, { studioUrl } = {}) => {
   try {
     /* A saved copy of a Spotify (or iTunes) cover is shown straight from
-       where it came from: no upload, no key. Anything else is art you set,
-       and goes up through imgbb. */
+       where it came from. Anything else is art you set, shown from the copy
+       on your relay while you're signed in (account.js). */
     const mirror = mirroredFrom(String(studioUrl || ''));
     if (mirror) return { ok: true, url: mirror, mirror: true };
-    const url = await resolveImgurCover(String(studioUrl || ''), String(clientId || ''));
+    const url = await accountArt(String(studioUrl || ''));
     return { ok: true, url: url || '' };
   } catch (e) {
     return { ok: false, url: '', error: String(e?.message || e) };

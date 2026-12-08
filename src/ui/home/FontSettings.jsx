@@ -142,8 +142,8 @@ export default function FontSettings({ uiFontId, onSetUiFontId }) {
                 <input ref={fileRef} type="file" multiple accept=".woff2,.woff,.ttf,.otf" hidden onChange={onFiles} />
                 <p className="stf-note">
                   Select all of a font’s files at once, like ModulusPro-Regular.otf and ModulusPro-Bold.otf.
-                  Files with matching names become one font. Studio keeps a copy so the originals can stay where
-                  they are.
+                  Studio reads each file’s font name and weight, so they become one font whatever the files are
+                  called. Studio keeps a copy so the originals can stay where they are.
                 </p>
                 {msg ? <div className="stf-msg">{msg}</div> : null}
               </>

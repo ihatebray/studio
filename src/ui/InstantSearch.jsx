@@ -5,7 +5,7 @@ import {
   describeCoverage, groupReleases, rankSources, leadCredit, releaseKey, normStrict,
   creditMatchesArtist, creditIncludesArtist,
   isSongSizedRelease, sameSongFamily, classifyRelease,
-  fmtSize, fmtSpeed, normLoose, normTitle,
+  fmtSize, fmtSpeed, normLoose, normTitle, withoutTypos,
 } from '../lib/instantSearch.js';
 import { api, fmtMs, fmtSec, titleCase } from '../lib/format.js';
 import { parseSpotifyLink } from '../lib/spotifyLink.js';
@@ -54,7 +54,6 @@ import { hasPlaceholderTitles } from '../lib/placeholderTitles.js';
    wasted searches. */
 const DEBOUNCE_MS = 180;
 /* Persisted so someone who wants lossless says so once, not every session. */
-const QUALITY_KEY = 'studio:searchQuality';
 const MAX_ARTISTS = 4;
 /* Raised from 12. With singles (1-track) no longer taking slots, we can show
    more actual albums/EPs without overwhelming the panel. 24 gives a solid
@@ -87,6 +86,20 @@ const MAX_FOLDERS = 4;
    earn its place. */
 const CERTAIN = 100;
 const CONFIDENT = 70;
+
+/* The provider's own first few answers. Spotify's search knows things this
+   ranking can't (other spellings, nicknames, what's popular right now), so a
+   result it puts in its top `n` leads its section, in Spotify's order, and
+   everything else is ranked under it. `topOf` says where (1, 2, 3; 0 for
+   the rest), and `trustTop` keeps it from being dropped for not sharing the
+   words typed. Only answers that share something with the query count: a
+   top result about something else entirely is left to the ranking. */
+const topOf = (score, pos, n) => (pos < n && score >= 10 ? pos + 1 : 0);
+function trustTop(score, pos, n, cut) {
+  return topOf(score, pos, n) && score < cut ? cut + 1 : score;
+}
+/* Spotify's top answers first, then the rest by score. */
+const byTopThenScore = (a, b) => (a._top || 99) - (b._top || 99) || b._score - a._score;
 /* Rows per band page. Fixed, so a query like "you" that matches forty things
    you own can't push the rest of the panel off the bottom of the screen. */
 const BAND = 8;   /* Brief: show six to eight rows and let the arrows run past
@@ -485,7 +498,7 @@ function Svg({ d, size = 15, w = 2, children, style }) {
 
 /* ------------------------------------------------------------- small bits */
 
-const LOOKS = [['auto', 'Auto', 'Follow your settings'], ['dark', 'Dark'], ['color', 'Color'], ['full', 'Full Color'], ['immerse', 'Immerse']];
+const LOOKS = [['auto', 'Auto', 'Follow your settings'], ['full', 'Cover Art'], ['dark', 'Dark'], ['immerse', 'Immerse']];
 
 /** An album's look as one button showing the current pick, which opens the
  *  five choices underneath. (Five buttons across the top competed with the
@@ -648,9 +661,9 @@ export default function InstantSearch({
   /* The playing song's lyrics ({ synced, plain, instrumental }; null while
      they're looked for), for a playlist's lyrics panel. */
   lyrics = null,
-  /* How an album looks until you pick another in it: 'dark', 'color',
-     'full' or 'immerse' (StudioHome, from your settings). */
-  look = 'color',
+  /* How an album looks until you pick another in it: 'dark', 'full' or
+     'immerse' (StudioHome, from your settings). */
+  look = 'full',
   /* (album) → this playlist into a window of its own: the Pop Out button
      in a playlist's top bar. */
   onPopOut = null,
@@ -779,13 +792,9 @@ export default function InstantSearch({
      seconds, and a search box that appears to still be working is a search
      box people walk away from. The upgrade is worth waiting for; the wait is
      not worth imposing on someone who just wants the song. */
-  const [quality, setQuality] = useState(() => {
-    try { return localStorage.getItem(QUALITY_KEY) === 'best' ? 'best' : 'fast'; } catch { return 'fast'; }
-  });
-  const setQualityMode = useCallback((m) => {
-    setQuality(m);
-    try { localStorage.setItem(QUALITY_KEY, m); } catch { /* ignore */ }
-  }, []);
+  /* Always Fast now: the Fast / Best switch is gone from the footer, and the
+     Soulseek search mode is where lossless copies are looked for. */
+  const quality = 'fast';
 
   /* Where the box searches: Spotify (your library and Spotify, as
      always) or Soulseek on its own, straight from other people's shares,
@@ -803,11 +812,14 @@ export default function InstantSearch({
   const frame = stack[stack.length - 1] || null;
   const artistViews = useRef(new WeakMap());   // artist frame → where its page was left
 
-  /* How an album looks: Dark (the panel as it is), Color (the cover's color
-     across the top), Full Color (all of it) or Immerse (the cover's moving
-     colors). Auto is whatever your settings give the rest of the app; a pick
-     made here is kept. */
-  const [lookPick, setLookPick] = useState(() => { try { return localStorage.getItem('studio:albumLook') || 'auto'; } catch { return 'auto'; } });
+  /* How an album looks: Cover Art (the cover's color, all of it), Dark (the
+     panel as it is) or Immerse (the cover's moving colors). Auto is whatever
+     your settings give the rest of the app; a pick made here is kept. A pick
+     of the old Color (the cover's color fading down from the top) is now
+     Cover Art. */
+  const [lookPick, setLookPick] = useState(() => {
+    try { const v = localStorage.getItem('studio:albumLook') || 'auto'; return v === 'color' ? 'full' : v; } catch { return 'auto'; }
+  });
   const pickLook = useCallback((v) => {
     setLookPick(v);
     try { localStorage.setItem('studio:albumLook', v); } catch { /* kept for this session only */ }
@@ -1183,18 +1195,24 @@ export default function InstantSearch({
 
   /* --------------------------------------------------------- result sets */
   const artists = useMemo(() => {
-    const ranked = spotify.artists
-      .map((a) => ({
-        ...a,
-        inLibraryCount: libraryArtistCounts.get(normLoose(a.name)) || 0,
-        _score: scoreEntity(parsed, 'artist', {
+    const rank = () => spotify.artists
+      .map((a, i) => {
+        const raw = scoreEntity(parsed, 'artist', {
           name: a.name,
           inLibraryCount: libraryArtistCounts.get(normLoose(a.name)) || 0,
-        }),
-      }))
+        });
+        return {
+          ...a,
+          inLibraryCount: libraryArtistCounts.get(normLoose(a.name)) || 0,
+          _score: trustTop(raw, i, 3, 40),
+          _top: topOf(raw, i, 3),
+        };
+      })
       .filter((a) => a._score >= 40)
-      .sort((a, b) => b._score - a._score
+      .sort((a, b) => byTopThenScore(a, b)
         || (Number(b.followers) || 0) - (Number(a.followers) || 0));
+    const strictRanked = withoutTypos(rank);
+    const ranked = strictRanked.length ? strictRanked : rank();
     /* Typed a name outright? Then that IS the answer, and everything else in
        the list is a substring accident. This runs before the weight test
        because it needs no popularity signal at all — which is the whole point:
@@ -1415,39 +1433,54 @@ export default function InstantSearch({
        band has took the -70 penalty below and fell out of the results. */
     return creditMatchesArtist(artistsStr, effectiveLock.name);
   }, [effectiveLock]);
+  /* What was typed, as a title: an album or song with exactly this name is
+     what was asked for, even when the words are also an artist's name. */
+  const typedTitle = normTitle(parsed.text || parsed.album || '');
   const albums = useMemo(() => {
-    const fromSearch = spotify.albums
+    const scoreAlbums = () => spotify.albums
       /* Albums and EPs — two tracks and up. One-track releases are singles,
          and the Songs section below is already showing them; an album row for
          one drills into a tracklist of itself.
          An unknown count (0) still passes: see isSongSizedRelease. */
-      .filter((a) => !isSongSizedRelease(a))
-      .filter((a) => passesScopes(parsed, { artist: a.artists, album: a.name, year: a.releaseDate }))
-      .map((a) => {
-        let s = scoreEntity(parsed, 'album', a);
+      .map((a, i) => ({ a, i }))
+      .filter(({ a }) => !isSongSizedRelease(a))
+      .filter(({ a, i }) => passesScopes(parsed, { artist: a.artists, album: a.name, year: a.releaseDate }, { lenient: i < 3 }))
+      .map(({ a, i }) => {
+        const raw = scoreEntity(parsed, 'album', a);
+        let s = trustTop(raw, i, 3, 45);
         /* Locked (typed the name outright or an edge of the query named
            one) but the discography hasn't landed yet — hold the line in
            the meantime so the wrong albums don't flash up and then
            reshuffle. Under an implied lock this is what buries the tribute
-           singles: not credited to that artist, not competing. */
-        if (effectiveLock) s += creditedToLock(a.artists) ? 60 : -70;
-        return { ...a, _score: s };
+           singles: not credited to that artist, not competing.
+           Except an album CALLED exactly what was typed: "marrow" is an
+           artist and an album both, and the album is no tribute. */
+        const named = !!typedTitle && normTitle(a.name) === typedTitle;
+        if (effectiveLock) s += creditedToLock(a.artists) ? 60 : named ? 0 : -70;
+        return { ...a, _score: s, _top: topOf(raw, i, 3), _named: named && !!effectiveLock && !creditedToLock(a.artists) };
       })
       .filter((a) => a._score >= 45)
-      .sort((a, b) => b._score - a._score);
+      .sort(byTopThenScore);
+    const strictAlbums = withoutTypos(scoreAlbums);
+    const fromSearch = strictAlbums.length ? strictAlbums : scoreAlbums();
     /* Typed an artist's name: their albums and EPs are their discography
        (newest first), not whichever albums the search happened to turn up,
        which are mostly albums of songs that matched the words. It's the
        whole list: nothing from the album search joins it later, so the
        answer doesn't change after it's shown. */
+    /* Albums named exactly what was typed come first, then the artist's
+       releases: typing "marrow" shows the album Marrow as well as Marrow's
+       albums, instead of only the artist's. */
     if (artistLock && lockedDiscog?.length) {
-      return lockedDiscog
+      const named = fromSearch.filter((a) => a._named);
+      const own = lockedDiscog
         .filter((a) => a?.albumId && !isSongSizedRelease(a))
-        .map((a) => ({ ...a, albumType: a.albumType || a.albumGroup || '' }))
-        .slice(0, MAX_ALBUMS);
+        .filter((a) => !named.some((n) => n.albumId === a.albumId))
+        .map((a) => ({ ...a, albumType: a.albumType || a.albumGroup || '' }));
+      return [...named, ...own].slice(0, MAX_ALBUMS);
     }
     return fromSearch.slice(0, MAX_ALBUMS);
-  }, [spotify.albums, parsed, effectiveLock, creditedToLock, artistLock, lockedDiscog]);
+  }, [spotify.albums, parsed, typedTitle, effectiveLock, creditedToLock, artistLock, lockedDiscog]);
 
   /* Songs merge the two sources: Spotify supplies the metadata, Soulseek the
      file. Where both know a song, one row shows the good title AND the real
@@ -1455,6 +1488,9 @@ export default function InstantSearch({
   const slskGroups = useMemo(() => groupSlskFiles(slsk.rows), [slsk.rows]);
 
   const songs = useMemo(() => {
+    /* Built without typo forgiveness first; with it only if that finds
+       nothing (see withoutTypos). */
+    const build = () => {
     const byTitle = new Map();
     for (const g of slskGroups) byTitle.set(normLoose(g.title), g);
 
@@ -1520,11 +1556,13 @@ export default function InstantSearch({
       const cur = bestCopy.get(k);
       if (!cur || copyRank(r) > copyRank(cur)) bestCopy.set(k, r);
     }
-    for (const r of spotify.songs) {
+    for (const [pos, r] of spotify.songs.entries()) {
       if (bestCopy.get(keyOf(r.title, r.artists)) !== r) continue;
-      if (!passesScopes(parsed, { artist: r.artists, album: r.album, title: r.title })) continue;
-      const s = scoreEntity(parsed, 'track', r);
+      if (!passesScopes(parsed, { artist: r.artists, album: r.album, title: r.title }, { lenient: pos < 3 })) continue;
+      const raw = scoreEntity(parsed, 'track', r);
+      const s = trustTop(raw, pos, 3, 40);
       if (s < 40) continue;
+      const top = topOf(raw, pos, 3);
       let k = keyOf(r.title, r.artists);
       let existing = rows.get(k);
       if (existing?.libTrack && !sameAlbum(existing.libTrack.album, r)) {
@@ -1534,6 +1572,8 @@ export default function InstantSearch({
       if (existing) {
         // Same recording — attach the catalogue metadata to the owned row.
         existing.spotify = r;
+        // Your copy of one of Spotify's top answers leads like that answer.
+        if (top && (!existing._top || top < existing._top)) existing._top = top;
         existing.slsk = existing.slsk || byTitle.get(normLoose(r.title)) || null;
         continue;
       }
@@ -1547,12 +1587,17 @@ export default function InstantSearch({
         libTrack: null,
         spotify: r,
         slsk: byTitle.get(normLoose(r.title)) || null,
+        _top: top,
         owned: alreadyOwned?.(r.title, r.artists, r.album || undefined, r.spotifyId) || false,
         /* Same lock as the albums above: on a bare artist-name query, a song
            BY them beats a song merely CALLED their name. Demoted rather than
            dropped — a guest credit that didn't make it into the artists
            string is a real thing, and shouldn't vanish. */
-        _score: s + ((artistLock || impliedLock) ? (creditedToLock(r.artists) ? 45 : -55) : 0),
+        /* A song CALLED exactly what was typed isn't a stray either:
+           searching "marrow" keeps the song Marrow next to Marrow's songs. */
+        _score: s + ((artistLock || impliedLock)
+          ? (creditedToLock(r.artists) ? 45 : typedTitle && normTitle(r.title) === typedTitle ? 10 : -55)
+          : 0),
       });
     }
 
@@ -1574,15 +1619,19 @@ export default function InstantSearch({
     if (parsed.missingOnly) all = all.filter((x) => !x.owned);
     if (parsed.ownedOnly) all = all.filter((x) => x.owned);
     if (parsed.losslessOnly) all = all.filter((x) => x.slsk?.best?._q?.lossless);
-    /* Pure relevance order. An older rule reserved slots for unowned rows
-       and evicted yours to fill them — the opposite of what a search owes
-       you once you own the thing: your copy IS the result, full stop. */
-    all.sort((a, b) => b._score - a._score);
+    /* Spotify's top answers first (your copy of one leads in its place),
+       then pure relevance order. An older rule reserved slots for unowned
+       rows and evicted yours to fill them — the opposite of what a search
+       owes you once you own the thing: your copy IS the result, full stop. */
+    all.sort(byTopThenScore);
 
     /* `all` is handed back whole because the band pages through it — the cap
        only ever applied to what the merged Songs section shows. */
     return { list: all.slice(0, MAX_SONGS), all };
-  }, [spotify.songs, spotify.albums, slskGroups, library, parsed, alreadyOwned, artistLock, impliedLock, creditedToLock]);
+    };
+    const strict = withoutTypos(build);
+    return strict.all.length ? strict : build();
+  }, [spotify.songs, spotify.albums, slskGroups, library, parsed, typedTitle, alreadyOwned, artistLock, impliedLock, creditedToLock]);
 
   const folders = useMemo(() => (
     slsk.folders
@@ -3059,10 +3108,6 @@ export default function InstantSearch({
       if (item.group !== last) {
         last = item.group;
         const count = items.filter((x) => x.group === item.group).length;
-        /* The Songs header carries the ownership split, which is the one fact
-           the merged list can no longer say by having two sections. */
-        const ownedIn = item.group === 'Songs'
-          ? items.filter((x) => x.group === 'Songs' && x.kind === 'song' && x.data.owned).length : 0;
         /* The band's own count would read as "3" — the page size, not the
            answer — so it's suppressed in favour of the range below. */
         const isBand = item.group === 'In your library';
@@ -3080,8 +3125,6 @@ export default function InstantSearch({
             {isBand && band.total > BAND ? (
               <span className="isx-secnote">{band.total} in your library</span>
             ) : null}
-            {item.group === 'Songs' && ownedIn
-              ? <span className="isx-secnote">{ownedIn} in your library</span> : null}
             {/* A catalogue walk arrives release by release. Saying how far in
                 it is turns a list that keeps growing from something that
                 looks unstable into something that looks like progress. */}
@@ -3092,11 +3135,6 @@ export default function InstantSearch({
                   {expandProgress.done} of {expandProgress.total} releases
                 </span>
               ) : null}
-            {/* Say why the list is what it is. A locked search silently
-                swapping "albums matching your text" for "this artist's
-                records" would be the right answer arrived at invisibly. */}
-            {item.group === 'Albums & EPs' && artistLock
-              ? <span className="isx-secnote">{artistLock.name}’s releases{lockedDiscog ? '' : ' · loading'}</span> : null}
           </div>,
         );
       }
@@ -3625,9 +3663,7 @@ export default function InstantSearch({
       {windowed ? null : <div className={`isx-scrim${open ? '' : ' is-leaving'}`} onClick={onClose} />}
       <div className={`isx-panel${windowed ? ' is-windowed' : ''}${open ? '' : ' is-leaving'}${stack.length || (slskMode && hasQuery) ? ' is-wide' : ''}${embedArtist ? ' is-artist' : ''}${artistBack ? ' is-back' : ''}${albumLook && albumLook !== 'dark' && lookColors ? ' has-look' : ''}`} role="dialog" aria-label="Search" ref={panelRef} onAnimationEnd={onPanelAnimEnd}>
         {albumLook && albumLook !== 'dark' && lookColors ? (
-          <div className={`isx-look is-${albumLook}`} aria-hidden style={albumLook === 'color'
-            ? { background: `linear-gradient(180deg, rgba(${lookColors.wash},0.9) 0%, rgba(${lookColors.wash},0.5) 200px, rgba(${lookColors.wash},0.14) 420px, rgba(${lookColors.wash},0) 640px)` }
-            : albumLook === 'full'
+          <div className={`isx-look is-${albumLook}`} aria-hidden style={albumLook === 'full'
               ? { background: `linear-gradient(180deg, rgba(255,255,255,0.05) 0%, rgba(0,0,0,0) 30%, rgba(0,0,0,0.3) 100%), rgb(${lookColors.wash})` }
               : { background: `rgb(${lookColors.base})` }}>
             {albumLook === 'immerse' ? (
@@ -3748,24 +3784,6 @@ export default function InstantSearch({
           ) : null}
           <div style={{ flex: 1 }} />
           {phase.slsk === 'busy' ? <span className="isx-footnote"><span className="isx-spin" />checking Soulseek</span> : null}
-          {/* The one global setting worth having in reach. Fast is the default
-              and the honest one: Spotify's catalog, YouTube's files, no
-              waiting. Best is for people who'd rather wait than re-encode. */}
-          {!albumFullyOwned ? (
-            <>
-              <span className="isx-footnote" style={{ marginRight: -8 }}>Quality</span>
-              <div className="isx-qtoggle" role="radiogroup" aria-label="Download quality">
-                <button type="button" role="radio" aria-checked={quality === 'fast'}
-                  className={quality === 'fast' ? 'on' : ''}
-                  title="Spotify catalog, downloaded through YouTube. Instant."
-                  onClick={() => setQualityMode('fast')}>Fast</button>
-                <button type="button" role="radio" aria-checked={quality === 'best'}
-                  className={quality === 'best' ? 'on' : ''}
-                  title="Also checks Soulseek for lossless. Slower, better files."
-                  onClick={() => setQualityMode('best')}>Best</button>
-              </div>
-            </>
-          ) : null}
         </div>
         )}
       </div>
@@ -4201,13 +4219,6 @@ const STYLES = `
 .isx-have { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; white-space: nowrap;
   font-size: 11px; font-weight: 650; color: rgba(140,220,160,0.9); }
 
-/* Quality toggle — the segmented control studio uses everywhere else. */
-.isx-qtoggle { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; flex-shrink: 0;
-  background: rgba(var(--st-fg-rgb), 0.06); border: 1px solid rgba(var(--st-fg-rgb), 0.07); }
-.isx-qtoggle button { border: none; cursor: pointer; font-family: inherit; padding: 4px 11px; border-radius: 7px;
-  font-size: 10.5px; font-weight: 700; background: transparent; color: rgba(var(--st-fg-rgb), 0.42); }
-.isx-qtoggle button:hover { color: rgba(var(--st-fg-rgb), 0.8); }
-.isx-qtoggle button.on { background: rgba(var(--st-fg-rgb), 0.14); color: #fff; }
 
 /* "better?" — the per-song upgrade. Hidden until the row is the one you're
    on, so eight rows don't each shout about a thing most people won't want. */
@@ -4269,8 +4280,6 @@ const STYLES = `
 [data-dark] .isx-art, [data-dark] .isx-peekart { background-color: rgb(21,21,24); }
 [data-dark] .isx-glyph { background: rgb(21,21,24); border-color: rgba(255,255,255,0.07); }
 [data-dark] .isx-cov { background: rgb(21,21,24); border-color: rgba(255,255,255,0.06); }
-[data-dark] .isx-qtoggle { background: rgb(21,21,24); border-color: rgba(255,255,255,0.06); }
-[data-dark] .isx-qtoggle button.on { background: #fff; color: #0A0A0B; }
 [data-dark] .isx-foot kbd { background: rgb(28,28,32); color: rgba(255,255,255,0.6); }
 [data-dark] .isx-ghost { background: rgb(21,21,24); border-color: rgba(255,255,255,0.1); }
 [data-dark] .isx-ghost:hover { background: rgb(28,28,32); }
@@ -4303,9 +4312,6 @@ const STYLES = `
 .isx-panel.has-look .isx-foot kbd { background: rgba(255,255,255,0.12); color: rgba(255,255,255,0.78); }
 .isx-panel.has-look [data-dark] .isx-crumb, [data-dark] .isx-panel.has-look .isx-crumb { background: transparent; }
 .isx-panel.has-look .isx-foot { color: rgba(255,255,255,0.5); }
-.isx-panel.has-look .isx-qtoggle { background: rgba(0,0,0,0.18); border-color: rgba(255,255,255,0.1); }
-.isx-panel.has-look .isx-qtoggle button { color: rgba(255,255,255,0.6); }
-.isx-panel.has-look .isx-qtoggle button.on { background: rgba(255,255,255,0.16); color: #fff; }
 .isx-panel.has-look .isx-back { background: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.16); color: rgba(255,255,255,0.85); }
 .isx-panel.has-look .isx-peekart { background-color: rgba(255,255,255,0.08); }
 .isx-panel.has-look .isx-cov { background: rgba(0,0,0,0.18); border-color: rgba(255,255,255,0.1); color: rgba(255,255,255,0.7); }

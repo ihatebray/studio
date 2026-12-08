@@ -75,6 +75,10 @@ const TICK_MS = 250;
 const RECONNECT_WAIT_MS = 45_000;
 /** Seconds the clock takes to ease onto a position report. */
 const EASE_S = 1;
+/** Seconds the clock runs on past the helper's last report. It reports
+ *  twice a second while playing, so a longer silence means it isn't playing
+ *  whatever it last said, and the lyrics wait rather than run on alone. */
+const RUN_ON_S = 3;
 /* Retries after a throttled refusal, as Sonora: 2, 4, 8, 16, 30, 30 s, then
    wait for the user to press play. */
 const THROTTLE_RETRIES = 6;
@@ -140,7 +144,7 @@ export class SpotifyMediaElement extends EventTarget {
     if (!this._running) return this._pos;
     /* The easing lasts a second at most: if reports stop coming, the clock
        goes back to running at the true rate rather than drifting. */
-    const el = (performance.now() - this._at) / 1000;
+    const el = Math.min(RUN_ON_S, (performance.now() - this._at) / 1000);
     const t = this._pos + Math.min(el, EASE_S) * this._rate + Math.max(0, el - EASE_S);
     return Number.isFinite(this._duration) && this._duration > 0 ? Math.min(t, this._duration) : t;
   }
@@ -242,7 +246,13 @@ export class SpotifyMediaElement extends EventTarget {
   pause() {
     this._cancelTimers();
     if (this._paused) return;
+    /* The clock stops now, not when the helper confirms. Left running until
+       its 'paused', a helper that never answered (stuck on a sound device
+       that had gone) kept the lyrics and the progress bar moving while
+       paused. Its 'paused' still corrects the position. */
     this._freeze();
+    this._running = false;
+    this._stopTick();
     this._paused = true;
     this._emit('pause');
     if (!this._pending && this.id) this._call(() => this.api.spotifyPlayerPause());

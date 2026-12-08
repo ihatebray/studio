@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { sampleCoverTheme, accentTextColor } from '../lib/coverTheme.js';
 import { parseLRC } from '../lib/mediaUtils.js';
 import { spotifyIdOf } from '../lib/spotifyMediaElement.js';
-import StudioOnboarding from './StudioOnboarding.jsx';
+import Onboarding from './onboarding/Onboarding.jsx';
 /* Opened rarely, so loaded on first use instead of with the app. */
 const SpotifyImport = React.lazy(() => import('./SpotifyImport.jsx'));
 import StudioHome from './StudioHome.jsx';
@@ -82,9 +82,6 @@ export default function StudioShell({
   onSetTransitionMode,
   normalization = 'normal',
   onSetNormalization,
-  eq,
-  eqHeadroom = 0,
-  onSetEq,
   // Metadata editing (owned by App.jsx). The overlay shows an "Edit track
   // info" entry + pencil dock button when this is wired.
   onUpdateTrackMetadata,
@@ -102,14 +99,10 @@ export default function StudioShell({
   // engine itself also lives there; these just feed the Settings page).
   discordPresenceEnabled = false,
   onSetDiscordPresenceEnabled,
-  discordAppId = '',
-  onSetDiscordAppId,
   discordPresenceDetail = 'full',
   onSetDiscordPresenceDetail,
   discordHideWhenPaused = true,
   onSetDiscordHideWhenPaused,
-  imgbbApiKey = '',
-  onSetImgbbApiKey,
   uiFontId,
   onSetUiFontId,
   // The live play queue (owned by App.jsx) — the overlay's "Up next" card.
@@ -134,12 +127,14 @@ export default function StudioShell({
   const [onboarded, setOnboarded] = useState(() => {
     try { return localStorage.getItem(ONBOARDED_KEY) === '1'; } catch { return true; }
   });
-  const completeOnboarding = useCallback(() => {
-    /* Straight into Settings with the tour, rather than dropped somewhere. */
+  const completeOnboarding = useCallback((opts) => {
+    /* Straight into the music: My Spotify's Home when Spotify is signed in,
+       your library when it isn't. Setup already covered the look, so
+       there's no Settings tour after it. */
     try {
       localStorage.setItem(ONBOARDED_KEY, '1');
-      localStorage.setItem('studio:homeSection', 'settings');
-      localStorage.setItem('studio:settingsTour', '1');
+      localStorage.setItem('studio:homeSection', opts?.section || 'sp-home');
+      localStorage.removeItem('studio:settingsTour');
     } catch { /* ignore */ }
     setOnboarded(true);
   }, []);
@@ -337,7 +332,7 @@ export default function StudioShell({
   /* ---------- Render ------------------------------------------------------ */
   if (!onboarded) {
     return (
-      <StudioOnboarding
+      <Onboarding
         onComplete={completeOnboarding}
         onSpotifyCredsSaved={onSpotifyCredsSaved}
         onCreatePlaylist={onCreatePlaylist}
@@ -345,8 +340,6 @@ export default function StudioShell({
         onImported={onReloadLibrary}
         discord={onSetDiscordPresenceEnabled ? {
           enabled: discordPresenceEnabled, onSetEnabled: onSetDiscordPresenceEnabled,
-          appId: discordAppId, onSetAppId: onSetDiscordAppId,
-          imgbbKey: imgbbApiKey, onSetImgbbKey: onSetImgbbApiKey,
         } : null}
       />
     );
@@ -427,19 +420,12 @@ export default function StudioShell({
         onSetTransitionMode={onSetTransitionMode}
         normalization={normalization}
         onSetNormalization={onSetNormalization}
-        eq={eq}
-        eqHeadroom={eqHeadroom}
-        onSetEq={onSetEq}
         discordPresenceEnabled={discordPresenceEnabled}
         onSetDiscordPresenceEnabled={onSetDiscordPresenceEnabled}
-        discordAppId={discordAppId}
-        onSetDiscordAppId={onSetDiscordAppId}
         discordPresenceDetail={discordPresenceDetail}
         onSetDiscordPresenceDetail={onSetDiscordPresenceDetail}
         discordHideWhenPaused={discordHideWhenPaused}
         onSetDiscordHideWhenPaused={onSetDiscordHideWhenPaused}
-        imgbbApiKey={imgbbApiKey}
-        onSetImgbbApiKey={onSetImgbbApiKey}
         uiFontId={uiFontId}
         onSetUiFontId={onSetUiFontId}
         themeRgb={themeRgb}

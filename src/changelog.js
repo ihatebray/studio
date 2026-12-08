@@ -8,6 +8,72 @@
 
 export const CHANGELOG = [
   {
+    version: '0.1.4',
+    date: '2026-12-08',
+    sections: [
+      {
+        heading: 'New',
+        items: [
+          { lead: 'Profiles and Friends', text: 'Make a profile, add friends, and see what they’re listening to. Click your picture at the top right to start.', sub: [
+            'Sign in with Discord. Studio only asks Discord who you are. Your name, handle, picture and banner start from Discord and are yours to change.',
+            'Your profile has a picture and a banner (GIFs work too), an about line, one colour or two, three pinned records, and your top songs this month. Edit Profile in your card’s menu turns the card itself into the editor.',
+            'Click the friends button beside the moon to see your friends, grouped by who’s listening, online and offline. Add someone by their handle or friend code.',
+            'Click a friend to see their card: what they’re playing right now, how far in, and a button to join their Listen Along session if they’re in one.',
+            'Choose Online, Away (set on its own after 10 minutes away), Do Not Disturb or Invisible, turn Share What I’m Playing on or off, and set a custom status that clears when you want.',
+            'Message friends right in the friends list, and send them songs. A song you’re sent has Play and Queue in the chat.',
+            'Send to Friend is in every song’s menu, with the friends you talk to most right there. One click sends it.',
+            'Friends, chats and profile cards all open in one spot at the top right of the page, and never cover Lyrics or the Queue.',
+            'A little sound plays when a friend sends you something: Chime or Sparkle, or off, in Settings under Layout. Quiet on Do Not Disturb.',
+            'Each computer signs in with its own key, kept encrypted on that computer. Account and Security lists every computer signed in, and removes any of them at once.',
+            'Signing in also turns on Discord Rich Presence, with no Application ID to set up.',
+          ] },
+          { lead: 'Setup', text: 'First launch has been redesigned, with one step per screen.', sub: [
+            'Connect Spotify and see your account come through, then pick which of your playlists to bring over.',
+            'Pick Cover Colors, Dark or Immerse, and the window changes to show you each one.',
+            'Sign in with Discord to make your profile, and choose whether Discord shows what you’re playing.',
+            'Soulseek, Backup Search and Twitch Requests can be set up right there, or skipped.',
+            'Finishing takes you straight to your music instead of Settings.',
+          ] },
+        ],
+      },
+      {
+        heading: 'Changed',
+        items: [
+          { lead: 'Search', text: 'Search has been rebuilt to find what you mean without having to type it exactly, and still put the right thing first.', sub: [
+            'Symbols, accents and apostrophes no longer matter: “me and you” finds “Me & You”, “dont” finds “Don’t”, “beyonce” finds “Beyoncé”, “asap rocky” finds “A$AP Rocky” and “maad city” finds “m.A.A.d city”.',
+            'Shorthand works both ways: “nothing compares to you” finds “Nothing Compares 2 U”, and “seven nation army” finds “7 Nation Army”.',
+            'Type it however you’d say it: “starboy by the weeknd”, “weeknd starboy” and “drake future” all find the song.',
+            'Small typos are forgiven, like “blinding ligths” or “marow”, but only when nothing matches exactly, so look-alike names don’t crowd the real result.',
+            'Words spaced differently still match, like “acdc” for “AC/DC” or “slowmo” for “Slow-Mo”.',
+            'Searching a song finds the original first, with its remix, live or sped up versions just below. Add “remix” or “live” to get that version first.',
+            'Searching a name that’s both an artist and an album or song shows the album and song with that exact name too, not only the artist’s releases.',
+            'Spotify’s own top three results always come first in each section, in Spotify’s order, with everything else ranked under them.',
+            'The search boxes on Songs, Albums, Artists and playlists work the same way.',
+          ] },
+          { lead: 'Compact Mode', text: 'The top bar now stays put in compact mode, so search, friends and your profile are always one click away. Only the library tucks away, and comes back when you move to the left edge.', sub: [
+            'To hide the top bar too, set Top Bar to Show on Hover in Settings under Layout. It comes down when you move to the top edge, and the page moves down to make room instead of being covered.',
+          ] },
+          { lead: 'Discord', text: 'Rich Presence no longer needs an Application ID or an imgbb key. Turn it on and it works. Covers you set yourself show on Discord while you’re signed in.' },
+          { lead: 'Settings', text: 'Layout has its own Compact Mode and Notifications sections, and every setting is named the same way.' },
+          { lead: 'Cover Colors', text: 'Pages that take their color from the cover now use all of it, top to bottom, instead of a fade across the top. Library Pages in Settings is now Cover Art or Color, and the album view in search and artist pages match.' },
+          { lead: 'Equalizer', text: 'The Equalizer has been removed.' },
+          { lead: 'Fullscreen', text: 'Fullscreen Now Playing has been removed for now. Lyrics, the Queue and Info are all in the side panel.' },
+          { lead: 'Search Footer', text: 'The Fast and Best switch has been removed. Search always uses Fast. To look for lossless copies, switch the search box to Soulseek.' },
+        ],
+      },
+      {
+        heading: 'Fixed',
+        items: [
+          'Fixed artist banners changing two or three times as an artist page opened. Studio now picks one banner, shows it once, and remembers it, so the next visit shows it straight away.',
+          'Fixed searches matching words inside other words, like “love” finding “Glove”.',
+          'Fixed fonts you add in Settings → Font splitting into one font per file, all at regular weight, when the file names had extra codes in them. Studio now reads each file’s font name and weight from the file itself.',
+          'Fixed Spotify songs playing with no sound after Studio sat open for a while, with the lyrics still scrolling after you paused. When the sound device sleeps or changes, Studio now reopens it and keeps playing, and pausing stops the lyrics at once. Run npm run setup:spotify once to get the fix.',
+          'Fixed the empty space under the last song when you scroll to the bottom of your library.',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.1.3',
     date: '2026-11-30',
     sections: [

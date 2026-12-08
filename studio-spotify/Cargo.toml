@@ -1,6 +1,6 @@
 [package]
 name = "studio-spotify"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "Studio's Spotify playback helper: librespot, driven over stdin/stdout, playing straight to the sound card."
 publish = false

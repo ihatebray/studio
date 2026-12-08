@@ -79,15 +79,35 @@ function normTitleRaw(s) {
     if (!next.trim()) break;
     out = next;
   }
-  return out
+  return foldText(out
     .toLowerCase()
     .replace(/\([^)]*\)/g, ' ')          // "(feat. X)", "(2019 Remaster)"
     .replace(/\[[^\]]*\]/g, ' ')         // "[Explicit]", "[FLAC]"
     .replace(/\bfeat\.?\b.*$/i, ' ')     // trailing "feat. X" without brackets
-    .replace(/\bft\.?\b.*$/i, ' ')
+    .replace(/\bft\.?\b.*$/i, ' '))
     .replace(/[^a-z0-9]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * The spellings people don't bother typing, made the same on both sides, so
+ * a search never hinges on them:
+ *   accents          "Beyoncé", "ROSALÍA"        → beyonce, rosalia
+ *   apostrophes      "Don't", "I'm"              → dont, im (not "don t")
+ *   &                "Me & You", "Earth, Wind & Fire" → me and you
+ *   $                "A$AP", "Ke$ha"             → asap, kesha
+ *   dotted letters   "m.A.A.d city", "U.S.A."    → maad city, usa
+ * Lowercase in, lowercase out; the callers strip what's left.
+ */
+function foldText(s) {
+  return String(s || '')
+    .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/['\u2018\u2019`\u00b4]/g, '')
+    .replace(/\$/g, 's')
+    .replace(/&/g, ' and ')
+    .replace(/(?<=[a-z0-9])\.(?=[a-z0-9])/g, '');
 }
 
 /**
@@ -169,8 +189,28 @@ export function releaseKey(s) {
     .trim();
 }
 
+/**
+ * The search boxes on your own pages (Songs, Albums, Artists, a playlist):
+ * does `text` contain every word typed, each at the start of a word, with
+ * the same forgiving spelling search uses ("me and you" finds "Me & You",
+ * "dont" finds "Don't", "beyonce" finds "Beyoncé")? Words in any order. The
+ * same letters spaced differently ("acdc", "slowmo") count too.
+ */
+export function matchesTyped(text, typed) {
+  const q = normFull(typed);
+  if (!q) return true;
+  const hay = normFull(text);
+  const words = [...new Set(hay.split(' ').filter(Boolean))];
+  const qt = queryWords(q);
+  if (qt.every((t, i) => wordFound(t, words, i === qt.length - 1))) return true;
+  // Spaced differently, still from the start of a word: "acdc", not "love" in "glove".
+  const qc = q.replace(/ /g, '');
+  const ws = hay.split(' ');
+  return ws.some((_, i) => ws.slice(i).join('').startsWith(qc));
+}
+
 export function normLoose(s) {
-  return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  return foldText(s).replace(/[^a-z0-9]+/g, '');
 }
 
 /* The LEAD credit of an artists string — who the song/album is actually BY,
@@ -191,9 +231,16 @@ export function leadCredit(s) {
    removes the brackets these usually live in. */
 const VERSION_WORDS = /\b(live|remix|acoustic|instrumental|karaoke|demo|edit|radio edit|sped ?up|slowed|reverb|nightcore|cover|remaster(?:ed)?|extended|reprise|interlude|a ?cappella|8d|mashup)\b/i;
 
+const versionMemo = new Map();
 function versionTag(raw) {
-  const m = VERSION_WORDS.exec(String(raw || ''));
-  return m ? m[0].toLowerCase().replace(/\s+/g, ' ') : '';
+  const key = String(raw || '');
+  const hit = versionMemo.get(key);
+  if (hit !== undefined) return hit;
+  const m = VERSION_WORDS.exec(key);
+  const out = m ? m[0].toLowerCase().replace(/\s+/g, ' ') : '';
+  if (versionMemo.size > 40000) versionMemo.clear();
+  versionMemo.set(key, out);
+  return out;
 }
 
 /* ---------------------------------------------------------------------------
@@ -295,7 +342,7 @@ export function providerQuery(parsed, provider = 'spotify') {
 }
 
 /** Does a result survive the scopes the user set? */
-export function passesScopes(parsed, { artist = '', album = '', year = '', title = '' } = {}) {
+export function passesScopes(parsed, { artist = '', album = '', year = '', title = '' } = {}, { lenient = false } = {}) {
   if (parsed.artist) {
     const want = normLoose(parsed.artist);
     const got = normLoose(artist);
@@ -310,10 +357,18 @@ export function passesScopes(parsed, { artist = '', album = '', year = '', title
     const y = parseInt(String(year).slice(0, 4), 10);
     if (Number.isFinite(y) && y !== parsed.year) return false;
   }
-  if (parsed.text) {
-    const hay = normTitle(`${title} ${artist} ${album}`);
-    const toks = normTitle(parsed.text).split(' ').filter(Boolean);
-    if (toks.length && !toks.every((t) => hay.includes(t))) return false;
+  /* Every word typed has to be somewhere in the title, artist or album, but
+     found the forgiving way scoring finds it (a shorthand like "u" for
+     "you", the start of a word still being typed, a small typo), and in a
+     long query one word may be missing. `lenient`: the provider ranked this
+     near the top itself, so it isn't held to the words at all; scoring
+     still decides where it lands. Each field is read whole, brackets
+     included, so "remix" or a featured artist counts. */
+  if (parsed.text && !lenient) {
+    const hay = hayWords(title, artist, album);
+    const toks = queryWords(normTitle(parsed.text));
+    const missing = toks.filter((t, i) => !wordFound(t, hay, i === toks.length - 1)).length;
+    if (missing > (toks.length >= 4 ? 1 : 0)) return false;
   }
   return true;
 }
@@ -322,31 +377,208 @@ export function passesScopes(parsed, { artist = '', album = '', year = '', title
  *  Scoring
  * ------------------------------------------------------------------------- */
 
+/* A title read whole: like normTitle, but brackets and "feat." kept, so a
+   query can ask for "(Remix)", "(Live)" or a featured artist. */
+const normFullMemo = new Map();
+export function normFull(s) {
+  const key = String(s || '');
+  const hit = normFullMemo.get(key);
+  if (hit !== undefined) return hit;
+  const out = foldText(key).replace(/[^a-z0-9]+/g, ' ').trim();
+  if (normFullMemo.size > 40000) normFullMemo.clear();
+  normFullMemo.set(key, out);
+  return out;
+}
+
+/* The distinct words of a song's title, artist and album, kept: the same
+   songs are checked on every keystroke. */
+const hayMemo = new Map();
+function hayWords(title, artist, album) {
+  const key = `${title}\u0001${artist}\u0001${album}`;
+  const hit = hayMemo.get(key);
+  if (hit) return hit;
+  const out = [...new Set(`${normFull(title)} ${normFull(artist)} ${normFull(album)}`.split(' ').filter(Boolean))];
+  if (hayMemo.size > 40000) hayMemo.clear();
+  hayMemo.set(key, out);
+  return out;
+}
+
+/* Words that carry nothing on their own: a query can include or leave them
+   out ("weeknd", "the weeknd", "starboy by the weeknd") and nothing is
+   missing either way. A title that has them still matches them exactly
+   first ("Stand By Me", "By the Way"). */
+const STOP = new Set(['the', 'a', 'an', 'by']);
+
+/* The shorthand music titles and people's typing both use. Words in a group
+   count as the same word, both ways: "nothing compares 2 u" and "nothing
+   compares to you" find each other. */
+const SAME = new Map();
+for (const g of [
+  ['you', 'u', 'ya'], ['your', 'ur', 'youre', 'yours'], ['to', '2', 'too', 'two'], ['for', '4', 'four'],
+  ['and', 'n'], ['until', 'til', 'till'], ['part', 'pt'], ['volume', 'vol'], ['love', 'luv'],
+  ['before', 'b4'], ['because', 'cuz', 'cause', 'coz', 'bc'], ['okay', 'ok'], ['featuring', 'feat', 'ft'],
+  ['mister', 'mr'], ['doctor', 'dr'], ['saint', 'st'], ['night', 'nite'], ['light', 'lite'], ['through', 'thru'],
+  ['christmas', 'xmas'], ['remix', 'rmx'], ['tonight', '2night'], ['forever', '4ever'], ['are', 'r'], ['why', 'y'],
+  ['one', '1'], ['three', '3'], ['five', '5'], ['six', '6'], ['seven', '7'], ['eight', '8'], ['nine', '9'],
+  ['ten', '10'], ['eleven', '11'], ['twelve', '12'], ['zero', '0'],
+]) {
+  const set = new Set(g);
+  for (const w of g) SAME.set(w, set);
+}
+const sameWord = (a, b) => a === b || !!SAME.get(a)?.has(b);
+/* A whole string with each word swapped for its group's first word. */
+const canonMemo = new Map();
+const canonWord = (w) => { const g = SAME.get(w); return g ? g.values().next().value : w; };
+function canon(s) {
+  const hit = canonMemo.get(s);
+  if (hit !== undefined) return hit;
+  const out = s.split(' ').map(canonWord).join(' ');
+  if (canonMemo.size > 40000) canonMemo.clear();
+  canonMemo.set(s, out);
+  return out;
+}
+
+/* The words of a query that have to be found: all of them, except the
+   throwaway ones ("the", "a", "by") when most of it is something else. */
+const queryWordsMemo = new Map();
+function queryWords(q) {
+  const hit = queryWordsMemo.get(q);
+  if (hit) return hit;
+  const all = q.split(' ').filter(Boolean);
+  const kept = all.filter((t) => !STOP.has(t));
+  /* Only when most of the query is real words: "by the way" is a title,
+     not "way". */
+  const out = kept.length && kept.length * 2 >= all.length ? kept : all;
+  if (queryWordsMemo.size > 2000) queryWordsMemo.clear();
+  queryWordsMemo.set(q, out);
+  return out;
+}
+
+/* Is query word `t` in `words`: as is, as shorthand, as the start of a word
+   when it's the one still being typed, or with a small typo (one slip, two
+   in a long word; not in words under four letters, where a slip is just a
+   different word)? Returns 2 for a sure find, 1 for a typo, 0 for none. */
+function wordHit(t, words, typing) {
+  for (const w of words) if (sameWord(t, w)) return 2;
+  if (typing && t.length >= 1) for (const w of words) if (w.startsWith(t)) return 2;
+  if (typosOn && t.length >= 4) {
+    const max = t.length >= 8 ? 2 : 1;
+    for (const w of words) if (w[0] === t[0] && typoDistance(t, w, max)) return 1;
+  }
+  return 0;
+}
+const wordFound = (t, words, typing) => wordHit(t, words, typing) > 0;
+
+/* Typos are a fallback, not a match: searched first without them, a list
+   only reaches for "marow" → "Marrow" when nothing real turned up, so
+   "marrow" never drags in Marlow Vance alongside the real thing. */
+let typosOn = true;
+export function withoutTypos(fn) {
+  const was = typosOn;
+  typosOn = false;
+  try { return fn(); } finally { typosOn = was; }
+}
+
 /**
  * How well `candidate` answers `query`, 0..100.
  *
  * Deliberately blunt and explainable — a ranker you can't reason about is
  * worse than a mediocre one you can, because when it puts the wrong thing
- * first you have no idea what to change.
+ * first you have no idea what to change. From best to worst:
+ *   100  the same words              "blinding lights"
+ *    96  the same letters, spaced    "acdc" for "AC/DC"
+ *    95  the same, in shorthand      "nothing compares to you" for "… 2 U"
+ *    88  the start of it             "blinding li"
+ *    84  the start, spaced           "lilway" for "Lil Wayne"
+ *    76  a run of words inside it    "lights" in "Blinding Lights"
+ *    70  every word, any order       "lights blinding"
+ *    62  every word, a typo or two   "blinding ligths"
+ *  0-40  some of the words
+ * `full`: the candidate is read whole, brackets included (normFull).
  */
-function textScore(query, candidate) {
+function textScore(query, candidate, full = false) {
   const q = normTitle(query);
-  const c = normTitle(candidate);
+  const c = full ? normFull(candidate) : normTitle(candidate);
   if (!q || !c) return 0;
   if (q === c) return 100;
-  if (c.startsWith(q)) return 88;
-  if (c.includes(q)) return 76;
+  /* The same letters spaced differently: "slowmo" for "Slow-Mo",
+     "acdc" for "AC/DC". */
+  const qc = q.replace(/ /g, '');
+  const cc = c.replace(/ /g, '');
+  if (qc === cc) return 96;
+  const qn = canon(q);
+  const cn = canon(c);
+  if (qn === cn) return 95;
+  if (c.startsWith(q) || cn.startsWith(qn)) return 88;
+  if (qc.length >= 4 && cc.startsWith(qc)) return 84;
+  /* At the start of a word only: "love" is in "Glove", but nobody typing it
+     meant that. */
+  if (` ${c}`.includes(` ${q}`) || ` ${cn}`.includes(` ${qn}`)) return 76;
 
-  const qt = q.split(' ').filter(Boolean);
-  const ct = new Set(c.split(' ').filter(Boolean));
+  const qt = queryWords(q);
+  const ct = c.split(' ');
   if (!qt.length) return 0;
-  const hit = qt.filter((t) => ct.has(t)).length;
-  if (hit === qt.length) return 70;                       // all words, wrong order
-  if (!hit) {
+  /* A query made only of typos doesn't count: "binding light" isn't a
+     typo for "Blinding Lights", it's another song. */
+  let sure = 0;
+  let typo = 0;
+  qt.forEach((t, i) => {
+    const h = wordHit(t, ct, i === qt.length - 1);
+    if (h === 2) sure += 1; else if (h === 1) typo += 1;
+  });
+  if (sure === qt.length) return 70;                      // all words, wrong order
+  if (sure + typo === qt.length && (sure * 2 >= qt.length || (qt.length === 1 && qt[0].length >= 5))) return 62;
+  if (!sure && !typo) {
     // Last resort: a prefix match on the first word catches mid-typing.
-    return c.split(' ')[0]?.startsWith(qt[0]) ? 30 : 0;
+    return ct[0]?.startsWith(qt[0]) ? 30 : 0;
   }
-  return Math.round(40 * (hit / qt.length));
+  return Math.round(40 * ((sure + typo * 0.7) / qt.length));
+}
+
+/* One wrong, missing, extra or swapped letter apart (or none), without
+   building a table: the check typing runs for every word of every song. */
+function oneTypo(a, b) {
+  if (a === b) return true;
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+  if (a.length === b.length) {
+    if (a.slice(i + 1) === b.slice(i + 1)) return true;                       // one wrong letter
+    return a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2); // two swapped
+  }
+  return a.length < b.length ? a.slice(i) === b.slice(i + 1) : a.slice(i + 1) === b.slice(i); // one missing or extra
+}
+
+/* A title's best score read both ways: tidied (normTitle drops "(feat. X)"
+   and "(Remastered)") and whole, so "sicko mode remix" finds "SICKO MODE
+   (Remix)" without "sicko mode" losing the original. */
+function titleScore(query, title) {
+  const a = textScore(query, title);
+  if (a >= 100 || !/[([]|\bfeat|\bft\b|\s[-–—]\s/i.test(String(title || ''))) return a;
+  return Math.max(a, textScore(query, title, true));
+}
+
+/** Are two words at most `max` typos apart (a wrong, missing, extra or
+ *  swapped letter each)? Stops as soon as it's clear they aren't. */
+function typoDistance(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return false;
+  if (max === 1) return oneTypo(a, b);
+  const prev2 = new Array(b.length + 1).fill(0);
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i += 1) {
+    const cur = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, prev2[j - 2] + 1);
+      cur[j] = v;
+      if (v < rowMin) rowMin = v;
+    }
+    if (rowMin > max) return false;
+    for (let j = 0; j <= b.length; j += 1) prev2[j] = prev[j];
+    prev = cur;
+  }
+  return prev[b.length] <= max;
 }
 
 /**
@@ -365,15 +597,15 @@ function textScore(query, candidate) {
  * exists to fix.
  */
 function bestSplitScore(query, titleText, artistText) {
-  const qt = normTitle(query).split(' ').filter(Boolean);
+  const qt = queryWords(normTitle(query));
   if (qt.length < 2 || qt.length > 8) return 0;
   let best = 0;
   for (let i = 1; i < qt.length; i += 1) {
     const left = qt.slice(0, i).join(' ');
     const right = qt.slice(i).join(' ');
     const pairs = [
-      [textScore(left, artistText), textScore(right, titleText)], // "artist title"
-      [textScore(left, titleText), textScore(right, artistText)], // "title artist"
+      [textScore(left, artistText), titleScore(right, titleText)], // "artist title"
+      [titleScore(left, titleText), textScore(right, artistText)], // "title artist"
     ];
     for (const [aScore, tScore] of pairs) {
       if (aScore >= 70 && tScore >= 70) best = Math.max(best, Math.min(aScore, tScore));
@@ -429,7 +661,7 @@ export function scoreEntity(parsed, kind, fields = {}) {
     else if (!parsed.artist && !parsed.album && anyChunkExact(q, fields.name)) score = 120;
     if (fields.inLibraryCount) score += Math.min(8, fields.inLibraryCount);
   } else if (kind === 'album') {
-    const t = textScore(q, fields.name);
+    const t = titleScore(q, fields.name);
     const a = textScore(q, fields.artists);
     score = Math.max(t, a * 0.82);
     // Both halves of "keshi gabriel" landing on one record is a strong signal.
@@ -445,17 +677,26 @@ export function scoreEntity(parsed, kind, fields = {}) {
     }
     if (parsed.album && normLoose(fields.name).includes(normLoose(parsed.album))) score += 16;
   } else if (kind === 'track') {
-    const t = textScore(q, fields.title);
+    const t = titleScore(q, fields.title);
     const a = textScore(q, fields.artists);
     score = Math.max(t, a * 0.7);
     if (t >= 70 && a >= 70) score = Math.min(112, score + 18);
     /* Same treatment for "drake no face" typed without the dash — the
        exact song was scoring 27 against a 40 cutoff and vanishing. */
-    if (!parsed.artist && !parsed.album) {
+    if (!parsed.artist && !parsed.album && t < 100) {
       const split = bestSplitScore(q, fields.title, fields.artists);
       if (split >= 70) score = Math.max(score, Math.min(112, split + 18));
     }
     if (fields.popularity) score += Math.min(6, fields.popularity / 16);
+    /* Versions. "blinding lights" means the song, so its remix, live take or
+       sped-up edit ranks just under it; "blinding lights remix" means the
+       remix, so that one comes first. A remaster is the same song. */
+    const qv = versionTag(parsed.raw || q);
+    const tv = versionTag(fields.title);
+    const real = (v) => v && !/^remaster/.test(v);
+    if (real(tv) && !real(qv)) score -= 8;
+    else if (real(qv) && real(tv)) score += qv === tv ? 6 : 0;
+    else if (real(qv) && !real(tv)) score -= 6;
   } else if (kind === 'folder') {
     score = textScore(q, fields.name) * 0.9;
     if (fields.lossless) score += 6;

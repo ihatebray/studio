@@ -219,6 +219,16 @@ export function listeningSummary({ liked = [] } = {}) {
   };
 }
 
+/** Spotify songs played since `sinceMs`, oldest first, for your profile's
+ *  top songs and year (most Spotify songs you play aren't in the library). */
+export function listensSince(sinceMs = 0) {
+  const since = Number(sinceMs) || 0;
+  return load().filter((e) => e.at >= since).map((e) => ({
+    at: e.at, id: e.id, title: e.title, artists: e.artists, album: e.album, art: e.art, ms: e.ms,
+  }));
+}
+
 export function registerListeningIpc(ipcMain) {
   ipcMain.handle('listening:record', (_e, t) => recordListen(t));
+  ipcMain.handle('listening:since', (_e, sinceMs) => listensSince(sinceMs));
 }

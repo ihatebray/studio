@@ -11,7 +11,7 @@ const AlbumMetadataEditor = React.lazy(() => import('./MetadataEditor.jsx').then
 const LyricShare = React.lazy(() => import('./LyricShare.jsx'));
 import { sampleCoverTheme, isFallbackTheme, recordWashSource, washSourceFor, barTone, readableAccent } from '../lib/coverTheme.js';
 import { titleCollator } from '../lib/mediaUtils.js';
-import { songKey } from '../lib/instantSearch.js';
+import { songKey, matchesTyped } from '../lib/instantSearch.js';
 import ArtistPage from './ArtistPage.jsx';
 import { spotifyIdOf } from '../lib/spotifyMediaElement.js';
 import { connectTwitchChat, twitchChannelOf } from '../lib/twitchChat.js';
@@ -29,10 +29,11 @@ import { api, fmtMs } from '../lib/format.js';
 import { ColourStrip, makeHoverSource } from './home/ColourStrip.jsx';
 import { getPlaybackTime, onPlaybackTime } from '../lib/playbackClock.js';
 import { OPEN_SHORTCUTS_EVENT, ShortcutsDialog, keysText, shortcutFor, worksWhileTyping } from './home/Shortcuts.jsx';
-import { CoverLightbox, NowPlayingBar, NowPlayingFullView, NowPlayingPanelDock } from './home/NowPlaying.jsx';
+import { CoverLightbox, NowPlayingBar, NowPlayingPanelDock } from './home/NowPlaying.jsx';
 import { HOME_CSS } from './home/styles.js';
 import { DARK, LEGACY_SECTIONS, LIB_VIEWS, MY_SPOTIFY, MY_SPOTIFY_IDS, NP_BAR_DEFAULT, NP_PANEL_W, SIDEBAR_W, THEME_DEFAULTS, TOPBAR_H, viewTheme } from './home/constants.js';
 import WindowControls from './WindowControls.jsx';
+import { FriendsButton, MeButton, SendToFriendItem, SocialLayer } from './social/Social.jsx';
 import { DIALOG_CSS, Dialog, MENU_SURFACE, MI, MenuHead, MenuItem, Modal, ObjectMenu, PlaylistPickList, albumKeyOf, hexToRgb, primaryArtistOf } from './home/common.jsx';
 import SettingsPage from './home/SettingsPage.jsx';
 import LibraryPage from './home/LibraryPage.jsx';
@@ -112,18 +113,11 @@ export default function StudioHome({
   onSetTransitionMode,
   normalization = 'normal',
   onSetNormalization,
-  eq,
-  eqHeadroom = 0,
-  onSetEq,
   // Discord rich presence (owned by App.jsx)
   discordPresenceEnabled = false,
   onSetDiscordPresenceEnabled,
-  discordAppId = '',
-  onSetDiscordAppId,
   discordPresenceDetail = 'full',
   onSetDiscordPresenceDetail,
-  imgbbApiKey = '',
-  onSetImgbbApiKey,
   uiFontId,              // the UI font (uiFonts.js), and its setter
   onSetUiFontId,
   /** Re-runs first-launch setup. Temporary, for reviewing the flow. */
@@ -155,6 +149,10 @@ export default function StudioHome({
          still on it gets the new default; a colour you picked is kept. */
       for (const k of ['pageColour', 'panelColour']) if (saved[k] === '14, 13, 18') delete saved[k];
       const next = { ...THEME_DEFAULTS, ...saved, coverColour: 'auto' };
+      /* Library pages are the cover's color or one you pick. A theme saved
+         with the fade over the top ('cover') or no color ('off') takes the
+         cover's color. */
+      if (next.pageSurface !== 'colour') next.pageSurface = 'coverFull';
       if (raw) { try { localStorage.setItem('studio:theme', JSON.stringify(next)); } catch { /* ignore */ } }
       return next;
     } catch { return { ...THEME_DEFAULTS }; }
@@ -235,18 +233,18 @@ export default function StudioHome({
   }, []);
   const [listDensity, setListDensity] = useState(() => { try { return localStorage.getItem('studio:listDensity') || 'default'; } catch { return 'default'; } });
   const pickListDensity = useCallback((v) => { setListDensity(v); try { localStorage.setItem('studio:listDensity', v); } catch { /* ignore */ } }, []);
-  /* Compact mode. The content card takes the whole window (10px gutters) and
-     the Now Playing bar runs edge to edge beneath it. The top bar and the
-     library sidebar aren't gone — they slide in over the card when the
-     pointer touches the top or left edge of the window (`chromePeek`), so
-     navigation, search, settings and window dragging all still work without
-     reserving any space. Ctrl/Cmd+Shift+C toggles it from anywhere. */
+  /* Compact mode. The library sidebar steps aside so the content card runs
+     the full width under the top bar (10px gutters), and the Now Playing bar
+     runs edge to edge beneath it. The top bar stays put: search, friends,
+     your profile and window dragging are always there. The sidebar slides in
+     over the card when the pointer touches the left edge (`chromePeek`).
+     Ctrl/Cmd+Shift+C toggles it from anywhere. */
   const [compactMode, setCompactMode] = useState(() => { try { return localStorage.getItem('studio:compact') === '1'; } catch { return false; } });
   /* Switching window layout plays one motion (styles.js, "Entering and
-     leaving compact mode"). Going compact, the top bar and sidebar keep
-     their docked places while they slide off, and only take their compact
-     (hidden, peek-on-hover) form once they're gone; coming back, they slide
-     in from where the compact ones were parked. */
+     leaving compact mode"). Going compact, the sidebar keeps its docked
+     place while it slides off, and only takes its compact (hidden,
+     peek-on-hover) form once it's gone; coming back, it slides in from where
+     the compact one was parked. */
   const [modeAnim, setModeAnim] = useState(null); // 'to-compact' | 'to-standard' | null
   const modeSeen = useRef(false);                 // a switch has happened since launch
   const prevCompact = useRef(compactMode);
@@ -272,28 +270,26 @@ export default function StudioHome({
     try { localStorage.setItem('studio:compact', n ? '1' : '0'); } catch { /* ignore */ }
   }, []);
   const [chromePeek, setChromePeek] = useState(null); // null | 'top' | 'side'
-  /* When the compact top bar tucks away, whatever dropped down from it goes
-     too, rather than waiting open and invisible for the next peek. */
-  useEffect(() => {
-    if (compactMode && chromePeek !== 'top') window.dispatchEvent(new Event('studio:topbar-hidden'));
-  }, [compactMode, chromePeek]);
-  /* Fullscreen Now Playing. Takes the whole window (10px edges) over the
-     top bar, sidebar, content card and Now Playing bar; the side panel is
-     unavailable while it's up, so lyrics / queue / info live in the view's
-     own panel (`npFullTab`, null = closed, cover centred alone). Not
-     persisted across launches — opening the app straight into a player
-     with nothing loaded would be a dead screen. The tab choice is. */
-  const [npFull, setNpFull] = useState(false);
-  const [npFullTab, setNpFullTab] = useState(() => {
-    try { const v = localStorage.getItem('studio:npFullTab'); return v === 'lyrics' || v === 'queue' || v === 'info' ? v : null; } catch { return null; }
-  });
-  const pickNpFullTab = useCallback((t) => {
-    setNpFullTab((cur) => {
-      const n = cur === t ? null : t; // clicking the open tab closes the panel
-      try { localStorage.setItem('studio:npFullTab', n || ''); } catch { /* ignore */ }
-      return n;
-    });
+  /* The top bar in compact mode (Settings → Layout → Compact Mode): always
+     there, or hidden until the pointer touches the top edge. Shown on hover,
+     it doesn't cover the page: the page moves down to make room (styles.js,
+     .sth-root.is-bar-hover). */
+  const [compactTopBar, setCompactTopBar] = useState(() => { try { return localStorage.getItem('studio:compactTopBar') === 'hover' ? 'hover' : 'always'; } catch { return 'always'; } });
+  const pickCompactTopBar = useCallback((v) => {
+    const n = v === 'hover' ? 'hover' : 'always';
+    setCompactTopBar(n);
+    try { localStorage.setItem('studio:compactTopBar', n); } catch { /* ignore */ }
   }, []);
+  const topHover = compactMode && compactTopBar === 'hover';
+  const topHoverRef = useRef(topHover);
+  topHoverRef.current = topHover;
+  // Hidden right now: compact, on hover, finished leaving, and not peeked.
+  const barHidden = topHover && chromeCompact && chromePeek !== 'top';
+  /* When the bar tucks away, whatever dropped down from it goes too, rather
+     than waiting open and invisible for the next peek. */
+  useEffect(() => {
+    if (barHidden) window.dispatchEvent(new Event('studio:topbar-hidden'));
+  }, [barHidden]);
   /* Settings → Color → Accent. 'artwork' follows whatever is playing; 'fixed'
      pins one colour of your choosing (one of four swatches). */
   /* Back to white by default. The cover-derived accent is still here and
@@ -372,6 +368,8 @@ export default function StudioHome({
   // The Now Playing bar menu's Display options, opened beside it like the playlists.
   const [dispSub, setDispSub] = useState(false);
   const dispSubTimer = useRef(null);
+  const [sfSub, setSfSub] = useState(false); // Send to Friend, beside the song menu
+  const sfSubTimer = useRef(null);
   const [editingTrack, setEditingTrack] = useState(null);
   /* Clearing is irreversible, so it's gated behind a typed confirmation rather
      than a single click — this is the one action in Settings that can't be
@@ -432,7 +430,7 @@ export default function StudioHome({
   /* ---------- Lyric share ------------------------------------------------
    * `lyricSel` is an inclusive {start,end} range of line indices. Selection
    * lives here rather than in NpLyricsView because the share overlay is a
-   * sibling of the fullscreen portal, and because a selection has to survive
+   * sibling of the side panel, and because a selection has to survive
    * the lyrics view re-rendering underneath it. */
   /* Bumping this counter opens the lyrics browser. LyricsPickerButton has its
      own hover trigger, but here the button lives in the lyrics pane's toolbar
@@ -481,7 +479,7 @@ export default function StudioHome({
   }, [lyricSel, lyricsData]);
 
 
-  const closeMenu = useCallback(() => { setRowMenu(null); setPlSub(null); setDispSub(false); }, []);
+  const closeMenu = useCallback(() => { setRowMenu(null); setPlSub(null); setDispSub(false); setSfSub(false); }, []);
 
   /* The click-away listener must IGNORE presses inside the menu.
      `mousedown` on window fires BEFORE a button's `onClick`, so an unguarded
@@ -848,7 +846,7 @@ export default function StudioHome({
   const toggleCompactMode = useCallback(() => {
     const n = !compactRef.current;
     pickCompactMode(n);
-    if (n) pushToast?.({ message: 'Compact Mode on. Move the pointer to the top or left edge for navigation. Ctrl+Shift+C to exit.', durationMs: 5000 });
+    if (n) pushToast?.({ message: 'Compact Mode on. Move the pointer to the left edge for your library. Ctrl+Shift+C to exit.', durationMs: 5000 });
   }, [pickCompactMode, pushToast]);
   useEffect(() => {
     const onKey = (e) => {
@@ -861,52 +859,13 @@ export default function StudioHome({
     return () => window.removeEventListener('keydown', onKey);
   }, [toggleCompactMode]);
 
-  /* Fullscreen keys. Ctrl/Cmd+Shift+F toggles. Inside the view, Esc leaves
-     and L / Q / I switch the panel — but only when nothing else owns the
-     key: a menu, a dialog, a lyric selection or the lyric card each handle
-     their own Esc, and closing the whole view underneath them would be the
-     wrong thing to undo. `blockers` is read through a ref so the listener
-     isn't re-bound on every state change. */
-  const npFullBlockers = useRef(false);
-  // Nothing loaded, nothing to show: the view closes itself rather than
-  // leaving an empty stage over the app.
-  useEffect(() => { if (!currentTrack) setNpFull(false); }, [currentTrack]);
-  /* The window buttons live in the top bar (WindowControls inline), and
-     the fullscreen player shows none: App's floating set stays hidden
-     either way while this page is up. */
+  /* The window buttons live in the top bar (WindowControls inline), so
+     App's floating set stays hidden while this page is up. */
   useEffect(() => {
     const root = document.documentElement;
-    root.dataset.winctl = npFull ? 'none' : 'bar';
+    root.dataset.winctl = 'bar';
     return () => { delete root.dataset.winctl; };
-  }, [npFull]);
-  const npFullRef = useRef(npFull);
-  useEffect(() => { npFullRef.current = npFull; }, [npFull]);
-  const currentTrackRef = useRef(currentTrack);
-  useEffect(() => { currentTrackRef.current = currentTrack; }, [currentTrack]);
-  useEffect(() => {
-    const onKey = (e) => {
-      const el = e.target;
-      const tag = el && el.tagName;
-      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable;
-      // F (or Ctrl/Cmd+Shift+F) toggles the full view while something plays.
-      const plainF = !typing && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
-      const comboF = (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey;
-      if ((plainF || comboF) && (e.key === 'f' || e.key === 'F') && !e.defaultPrevented) {
-        if (!currentTrackRef.current) return;
-        e.preventDefault();
-        setNpFull((v) => !v);
-        return;
-      }
-      if (!npFullRef.current || npFullBlockers.current || e.defaultPrevented) return;
-      if (e.key === 'Escape') { e.preventDefault(); setNpFull(false); return; }
-      if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
-      const k = e.key.toLowerCase();
-      const t = k === 'l' ? 'lyrics' : k === 'q' ? 'queue' : k === 'i' ? 'info' : null;
-      if (t) { e.preventDefault(); pickNpFullTab(t); }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [pickNpFullTab]);
+  }, []);
 
   /* Edge peek. Only the window's outermost 8px opens anything, so ordinary
      movement over the card never does. Once open, the top bar stays until
@@ -919,47 +878,68 @@ export default function StudioHome({
      compact mode, the bar slides out with it and stays while it's open, the
      pointer wherever it is; once it closes, the bar goes back unless the
      pointer is up there. */
+  /* With the top bar on hover, anything that hangs from it brings it down and
+     keeps it there: the notifications panel (opened from a toast too), and
+     friends, a chat or a profile card. Once they close, the bar goes back
+     unless the pointer is up there. */
   const noticesOpenRef = useRef(false);
+  const socialOpenRef = useRef(false);
   const pointerYRef = useRef(0);
   useEffect(() => {
-    const onAsk = () => { if (compactRef.current) setChromePeek('top'); };
-    const onNotices = (e) => {
-      noticesOpenRef.current = !!e.detail?.open;
-      if (!noticesOpenRef.current && compactRef.current) {
-        setChromePeek((p) => (p === 'top' && pointerYRef.current > TOPBAR_H + 16 ? null : p));
-      }
+    const hold = () => noticesOpenRef.current || socialOpenRef.current;
+    const settle = () => setChromePeek((p) => (p === 'top' && pointerYRef.current > TOPBAR_H + 16 && !hold() ? null : p));
+    const onAsk = () => { if (topHoverRef.current) setChromePeek('top'); };
+    const onNotices = (e) => { noticesOpenRef.current = !!e.detail?.open; if (topHoverRef.current && !noticesOpenRef.current) settle(); };
+    const onSocial = (e) => {
+      socialOpenRef.current = !!e.detail?.open;
+      if (!topHoverRef.current) return;
+      if (socialOpenRef.current) setChromePeek('top');
+      else settle();
     };
     window.addEventListener(OPEN_NOTICES_EVENT, onAsk);
     window.addEventListener('studio:notices', onNotices);
-    return () => { window.removeEventListener(OPEN_NOTICES_EVENT, onAsk); window.removeEventListener('studio:notices', onNotices); };
+    window.addEventListener('studio:social', onSocial);
+    return () => { window.removeEventListener(OPEN_NOTICES_EVENT, onAsk); window.removeEventListener('studio:notices', onNotices); window.removeEventListener('studio:social', onSocial); };
   }, []);
 
   useEffect(() => {
-    if (!compactMode || npFull) { setChromePeek(null); return undefined; }
+    if (!compactMode) { setChromePeek(null); return undefined; }
+    // Switching the bar to Always Show while it was peeked leaves no 'top' behind.
+    if (!topHover) setChromePeek((p) => (p === 'top' ? null : p));
     const EDGE = 8;
+    /* The top edge has to be held a moment (DWELL) before the bar comes
+       down: the page moves to make room, so a pointer only passing through
+       on its way to the window's edge shouldn't shift it. */
+    const DWELL = 120;
+    let dwell = null;
     const onMove = (e) => {
       pointerYRef.current = e.clientY;
       if (e.buttons) return;
       const x = e.clientX; const y = e.clientY;
+      if (topHover && y <= EDGE) {
+        if (!dwell) dwell = setTimeout(() => { dwell = null; setChromePeek((p) => (p === 'side' ? p : 'top')); }, DWELL);
+      } else if (dwell) { clearTimeout(dwell); dwell = null; }
       /* Anything that drops down from the top bar (notifications) hangs
-         below it; the bar stays out while the pointer is over one. */
+         below it; the bar stays while the pointer is over one. */
       const overDropdown = !!e.target?.closest?.('[data-topbar-dropdown]');
       setChromePeek((p) => {
-        if (p === 'top') return y > TOPBAR_H + 16 && !overDropdown && !noticesOpenRef.current ? null : p;
+        if (p === 'top') return y > TOPBAR_H + 16 && !overDropdown && !noticesOpenRef.current && !socialOpenRef.current ? null : p;
         if (p === 'side') return x > SIDEBAR_W + 28 ? null : p;
-        if (y <= EDGE) return 'top';
-        if (x <= EDGE) return 'side';
+        /* The left edge below the top bar. Over the bar itself the corner
+           is the wordmark and the window's drag area, so it doesn't count. */
+        if (x <= EDGE && y > (topHover ? EDGE : TOPBAR_H)) return 'side';
         return p;
       });
     };
-    const onKey = (e) => { if (e.key === 'Escape') setChromePeek(null); };
+    const onKey = (e) => { if (e.key === 'Escape') setChromePeek((p) => (p === 'top' && (noticesOpenRef.current || socialOpenRef.current) ? p : null)); };
     window.addEventListener('mousemove', onMove, { passive: true });
     window.addEventListener('keydown', onKey);
     return () => {
+      if (dwell) clearTimeout(dwell);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('keydown', onKey);
     };
-  }, [compactMode, npFull]);
+  }, [compactMode, topHover]);
 
 
 
@@ -1151,11 +1131,6 @@ export default function StudioHome({
   const [npAnimatedBg, setNpAnimatedBg] = useState(() => {
     try { return localStorage.getItem('studio:npAnimatedBg') === '1'; } catch { return false; }
   });
-  // Expanded library: the fullscreen button on the Now Playing panel no
-  // longer opens the stage overlay — it grows the library grid to fill the
-  // content area, hiding the page header (title + totals). The nav rail and
-  // the Now Playing pane stay.
-
   const toggleNpAnimatedBg = useCallback(() => {
     setNpAnimatedBg((v) => { const n = !v; try { localStorage.setItem('studio:npAnimatedBg', n ? '1' : '0'); } catch { /* ignore */ } return n; });
   }, []);
@@ -1273,27 +1248,21 @@ export default function StudioHome({
 
   // Local quick-filter over the library — matches title, artist, or album.
   const filteredSongs = useMemo(() => {
-    const q = libFilter.trim().toLowerCase();
+    const q = libFilter.trim();
     if (!q) return sortedSongs;
-    return sortedSongs.filter((t) => (
-      (t.title || '').toLowerCase().includes(q)
-      || (t.artist || '').toLowerCase().includes(q)
-      || (t.album || '').toLowerCase().includes(q)
-    ));
+    return sortedSongs.filter((t) => matchesTyped(`${t.title || ''} ${t.artist || ''} ${t.album || ''}`, q));
   }, [sortedSongs, libFilter]);
   const filteredAlbums = useMemo(() => {
     const q = libFilter.trim().toLowerCase();
     // The albums grid reads alphabetically (Singles group sinks to the end).
     const alpha = [...albums].sort((a, b) => (a.isSingles ? 1 : 0) - (b.isSingles ? 1 : 0) || (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' }));
     if (!q) return alpha;
-    return alpha.filter((g) => (
-      (g.name || '').toLowerCase().includes(q) || (g.artist || '').toLowerCase().includes(q)
-    ));
+    return alpha.filter((g) => matchesTyped(`${g.name || ''} ${g.artist || ''}`, q));
   }, [albums, libFilter]);
   const filteredArtists = useMemo(() => {
     const q = libFilter.trim().toLowerCase();
     if (!q) return artists;
-    return artists.filter((a) => (a.name || '').toLowerCase().includes(q));
+    return artists.filter((a) => matchesTyped(a.name, q));
   }, [artists, libFilter]);
 
   // A–Z rail index — first row per initial letter. Only meaningful when the
@@ -1362,8 +1331,7 @@ export default function StudioHome({
 
   useEffect(() => {
     const api = typeof window !== 'undefined' ? window.electronAPI : null;
-    // The side panel's Info tab, or the fullscreen view's.
-    const infoShown = (npPanelOpen && npPanelTab === 'info') || (npFull && npFullTab === 'info');
+    const infoShown = npPanelOpen && npPanelTab === 'info';
     if (!infoShown || !currentTrack) return undefined;
     const artist = (currentTrack.artist || '').trim();
     const key = artist.toLowerCase();
@@ -1424,7 +1392,7 @@ export default function StudioHome({
       }
     } else setPanelCredits([]);
     return () => { dead = true; };
-  }, [npPanelOpen, npPanelTab, npFull, npFullTab, currentTrack?.id, currentTrack?.artist, currentTrack?.title]);
+  }, [npPanelOpen, npPanelTab, currentTrack?.id, currentTrack?.artist, currentTrack?.title]);
 
   /* ---- Library rows ----------------------------------------------------
    * One list, sorted per view. Albums and Artists sort so that a record's
@@ -1601,12 +1569,12 @@ export default function StudioHome({
   const npAnim = npAnimatedBg && !dark;
   const immerse = npAnim && !!currentTrack;
   /* The top bar is the window's handle. Electron works its draggable area
-     out from layout, and a slide done with a transform (compact mode's peek,
-     entering and leaving compact) isn't a layout change: the area can stay
-     wherever the bar was when the slide began, off screen, until something
-     else lays the page out. So when a slide ends, the region is switched off
-     for a frame and back on, which makes Electron measure it again. */
-  const topbarRegion = chromeCompact && chromePeek !== 'top' ? 'no-drag' : 'drag';
+     out from layout, and an animation done with a transform isn't a layout
+     change: the area can stay wherever the bar was when it began until
+     something else lays the page out. So when one ends, the region is
+     switched off for a frame and back on, which makes Electron measure it
+     again. */
+  const topbarRegion = barHidden ? 'no-drag' : 'drag';
   const topbarRegionRef = useRef(topbarRegion);
   topbarRegionRef.current = topbarRegion;
   const refreshDragRegion = useCallback((e) => {
@@ -1999,7 +1967,7 @@ export default function StudioHome({
 
   const filteredLibArtists = useMemo(() => {
     const q = libFilter.trim().toLowerCase();
-    const list = q ? libArtists.filter((a) => a.name.toLowerCase().includes(q)) : libArtists;
+    const list = q ? libArtists.filter((a) => matchesTyped(a.name, q)) : libArtists;
     /* Sorting defaults to most played (brief, Artists). */
     const plays = (a) => (a.tracks || []).reduce((n, t) => n + playCountFor(t.id), 0);
     return [...list].sort((a, b) => plays(b) - plays(a) || titleCollator.compare(a.name, b.name));
@@ -2190,7 +2158,7 @@ export default function StudioHome({
   }, [libDetail, libAlbums, playlists, library, coverFor]);
 
   /* Page wash, sampled from the open record's cover. Same sampler the
-     fullscreen stage use, so there's no second colour system —
+     Now Playing bar uses, so there's no second colour system —
      and it means a record page carries the record's identity instead of the
      flat black every other view uses. */
   const [detailTheme, setDetailTheme] = useState(null);
@@ -2218,7 +2186,7 @@ export default function StudioHome({
     const list = detailData?.tracks || [];
     const q = detailFilter.trim().toLowerCase();
     if (!q) return list;
-    return list.filter((t) => `${t.title || ''} ${t.artist || ''} ${t.album || ''}`.toLowerCase().includes(q));
+    return list.filter((t) => matchesTyped(`${t.title || ''} ${t.artist || ''} ${t.album || ''}`, q));
   }, [detailData, detailFilter]);
 
   /* Moving a song within a playlist (drag on its page, or Move up / Move
@@ -2261,7 +2229,7 @@ export default function StudioHome({
     }
     const q = libFilter.trim().toLowerCase();
     if (q) {
-      list = list.filter((t) => `${t.title || ''} ${t.artist || ''} ${t.album || ''}`.toLowerCase().includes(q));
+      list = list.filter((t) => matchesTyped(`${t.title || ''} ${t.artist || ''} ${t.album || ''}`, q));
     }
     const out = [...list];
     const byTrack = (a, b) => (a.discNumber || 1) - (b.discNumber || 1) || (a.trackNumber || 0) - (b.trackNumber || 0);
@@ -2503,8 +2471,6 @@ export default function StudioHome({
   // Recently played — most-recent-first, de-duplicated by track, resolved
   // from the play-event log against the current library.
 
-  // Anything that owns Esc (or the letter keys) while fullscreen is up.
-  npFullBlockers.current = !!(rowMenu || plPicker || coverZoom || editingTrack || lyricSel || lyricShareOpen);
 
   /* The shell's geometry, for wherever notifications are set to dock (the
      stack lives in App, outside this root). Same numbers as the variables on
@@ -2533,6 +2499,24 @@ export default function StudioHome({
       trackNumber: row.trackNumber || null,
       streamOnly: true,
     }, [libBySpotifyId, ownedTrackFor]);
+  /* A song a friend sent: your own copy if you have it, else Spotify, else
+     search for it. how: 'play' or 'queue'. */
+  const playShared = useCallback(async (song, how = 'play') => {
+    if (!song?.title) return false;
+    let track = ownedTrackFor(song.title, song.artist || '', song.album || '') || ownedTrackFor(song.title, song.artist || '');
+    if (!track && song.spotifyId) track = spotifyPlayable({ spotifyId: song.spotifyId, title: song.title, artists: song.artist || '', album: song.album || '', albumArtUrl: song.art || '', durationMs: song.durationMs || 0 });
+    if (!track) {
+      try {
+        const rows = await window.electronAPI?.spotifySearch?.(`${song.title} ${song.artist || ''}`.trim());
+        const row = (Array.isArray(rows) ? rows : []).find((r) => r?.spotifyId && !String(r.spotifyId).startsWith('itunes:') && !r.notOut);
+        if (row) track = spotifyPlayable(row);
+      } catch { /* not connected */ }
+    }
+    if (!track) { openPalette(`${song.title} ${song.artist || ''}`.trim()); return false; }
+    if (how === 'queue') { onAddToQueue?.([track]); pushToast?.({ message: `Added to queue: ${track.title}` }); }
+    else onPlayTrack?.(track, [track]);
+    return true;
+  }, [ownedTrackFor, spotifyPlayable, openPalette, onAddToQueue, onPlayTrack, pushToast]);
   const favorites = useMemo(() => library.filter((t) => t.isFavorite), [library]);
   /* A song playing straight from Spotify (a copied link, My Spotify) isn't in
      the library: the bar offers Save, and once it's saved, the heart and
@@ -2544,7 +2528,7 @@ export default function StudioHome({
 
   /* ---- Keyboard shortcuts ------------------------------------------------
    * Matched against the one list in Shortcuts.jsx, which is also what the
-   * Keyboard shortcuts window shows. Search, fullscreen, compact mode, Ctrl+V
+   * Keyboard shortcuts window shows. Search, compact mode, Ctrl+V
    * and Esc keep the handlers they already had above; this is the rest. The
    * actions are read through a ref so the listener is bound once. */
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -2570,16 +2554,15 @@ export default function StudioHome({
     shuffle: () => onToggleShuffle?.(),
     repeat: () => onToggleRepeat?.(),
     favorite: () => favTarget && onToggleFavorite?.(favTarget.id),
-    // In fullscreen, Q, L and I switch its own tabs (the handler above).
-    queue: () => currentTrack && !npFull && toggleNpPanel('queue'),
+    queue: () => currentTrack && toggleNpPanel('queue'),
     clearQueue: () => clearUpNext?.(),
-    lyrics: () => currentTrack && !npFull && toggleNpPanel('lyrics'),
-    info: () => currentTrack && !npFull && toggleNpPanel('info'),
+    lyrics: () => currentTrack && toggleNpPanel('lyrics'),
+    info: () => currentTrack && toggleNpPanel('info'),
     copyLink: () => currentTrack && copySpotifyLink(currentTrack),
     darkMode: () => setThemeKey('darkMode', !dark),
     immerse: () => !dark && toggleNpAnimatedBg(),
-    colour: () => currentTrack && !dark && !npFull && setColourStripReq((n) => n + 1),
-    settings: () => { setNpFull(false); pickSection('settings'); },
+    colour: () => currentTrack && !dark && setColourStripReq((n) => n + 1),
+    settings: () => pickSection('settings'),
     shortcuts: () => setShortcutsOpen((v) => !v),
   };
   useEffect(() => {
@@ -2770,10 +2753,9 @@ export default function StudioHome({
     return pl ? { albumId: `libpl:${pl.id}`, tracks: libPlaylistRows(pl.id), name: pl.name, albumArtUrl: pl.coverArt || '' } : null;
   }, [openPlId, playlists, libPlaylistRows]);
   /* How the album view looks until you pick one in it: what your settings
-     give the rest of the app (Dark mode, Immerse, or Library pages on Cover
-     Art or Full Color). */
-  const albumLook = theme.darkMode ? 'dark' : npAnim ? 'immerse'
-    : vtheme.pageSurface === 'coverFull' ? 'full' : vtheme.pageSurface === 'off' ? 'dark' : 'color';
+     give the rest of the app (Dark mode, Immerse, or else the cover's
+     color). */
+  const albumLook = theme.darkMode ? 'dark' : npAnim ? 'immerse' : 'full';
   /* Where the song playing came from, for the bar's link back to it and
      the bar menu's Go to item. Opens with the song picked out. */
   const npFrom = playSource && currentTrack && playSource.ids.has(currentTrack.id) ? playSource.item : null;
@@ -3292,7 +3274,7 @@ export default function StudioHome({
 
   const barShown = !!currentTrack;
   // The listen along strip takes its own row above the bar, like a toast lane.
-  const stripShown = barShown && !npFull && !listenPanel && (listen.status === 'live' || listen.status === 'reconnecting');
+  const stripShown = barShown && !listenPanel && (listen.status === 'live' || listen.status === 'reconnecting');
   const stripLane = stripShown ? LISTEN_STRIP_H + (compactMode ? 10 : 12) : 0;
   useEffect(() => {
     const gutter = compactMode ? 10 : 16;
@@ -3302,10 +3284,10 @@ export default function StudioHome({
       reserve: barShown ? gutter + 86 + gap + stripLane : gutter,
       barLeft: compactMode ? gutter : SIDEBAR_W,
       sidebarW: compactMode ? 0 : SIDEBAR_W,
-      shellTop: compactMode ? gutter : TOPBAR_H,
+      shellTop: barHidden ? gutter : TOPBAR_H,
       barShown, barH: 86,
     });
-  }, [compactMode, barShown, stripLane]);
+  }, [compactMode, barShown, stripLane, barHidden]);
 
   const compactVizCtx = useMemo(() => ({
     enabled: compactMode, style: compactViz,
@@ -3419,7 +3401,7 @@ export default function StudioHome({
        top of the window read as a seam once the content became its own panel —
        the panel floated on a lighter patch instead of on the shell. */
     <CompactVizContext.Provider value={compactVizCtx}>
-    <div className={`sth-root${compactMode ? ' is-compact' : ''}${modeMoving ? ' is-mode-anim' : ''}`} data-dark={dark ? '' : undefined} style={{
+    <div className={`sth-root${compactMode ? ' is-compact' : ''}${topHover ? ' is-bar-hover' : ''}${modeMoving ? ' is-mode-anim' : ''}`} data-dark={dark ? '' : undefined} style={{
       position: 'absolute', inset: 0, overflow: 'hidden',
       /* Every themed colour resolves from these four. Defined once on the root
          so the whole tree — including the class-based styles below — picks them
@@ -3437,9 +3419,10 @@ export default function StudioHome({
       '--np-bar-bg': dark ? DARK.bar : npBarColor,
       '--np-bar-left': compactMode ? 'var(--gutter)' : `${SIDEBAR_W}px`,
       '--content-left': compactMode ? 'var(--gutter)' : `${SIDEBAR_W}px`,
-      /* Where the content card and the side panel start. Compact drops the
-         top bar out of the layout, so both begin one gutter from the top. */
-      '--shell-top': compactMode ? 'var(--gutter)' : `${TOPBAR_H}px`,
+      /* Where the content card and the side panel start: below the top bar.
+         With the bar on hover in compact mode, one gutter from the top while
+         it's away, and below it again while it's down. */
+      '--shell-top': topHover && chromePeek !== 'top' ? 'var(--gutter)' : `${TOPBAR_H}px`,
       /* The height bug (brief, App shell): the card used to reserve the Now
          Playing bar's space whether or not the bar was showing. Now it only
          does when the bar is actually mounted — 16 gutter + 86 bar + 12 gap. */
@@ -3476,12 +3459,16 @@ export default function StudioHome({
           the release grid gains a column at most sizes.
           64px tall: enough to clear the frameless window's 36px invisible
           drag strip without eating into the content. */}
-      <header className={`sth-topbar${chromeCompact ? ' is-compact' : ''}${chromeCompact && chromePeek === 'top' ? ' is-peek' : ''}`}
-        aria-hidden={chromeCompact && chromePeek !== 'top' ? true : undefined}
+      <header className={`sth-topbar${topHover && chromeCompact ? ' is-compact' : ''}${topHover && chromeCompact && chromePeek === 'top' ? ' is-peek' : ''}`}
+        aria-hidden={barHidden || undefined}
         style={{
         /* Above the side panel (5): the bar's dropdowns (notifications and the
-           rest) open over it. At 3 they slid underneath. */
-        position: 'absolute', top: 0, left: 0, right: 0, height: TOPBAR_H, zIndex: compactMode ? 46 : 6,
+           rest) open over it. At 3 they slid underneath. The same in compact
+           mode: the bar has its own room there too (shown on hover, the page
+           moves down for it), so it never needs to sit over anything, and
+           what does belong over it stays over it: the lyric card bar,
+           dialogs. */
+        position: 'absolute', top: 0, left: 0, right: 0, height: TOPBAR_H, zIndex: 6,
         /* No left padding: the "My Library" block below is exactly SIDEBAR_W
            wide, so the tabs after it line up with the content wrapper's left
            edge rather than floating somewhere before it. */
@@ -3502,12 +3489,12 @@ export default function StudioHome({
         alignItems: 'center', gap: 16, padding: 0,
         background: `rgb(${theme.bg})`,
         borderBottom: 'none',
-        animation: modeAnim === 'to-compact' ? `sthTopOut ${MODE_EASE}`
-          : !compactMode ? (modeSeen.current ? `sthTopIn ${MODE_EASE}` : 'stFadeIn 0.6s ease both')
-          : 'none',
-        /* Hidden in compact: no drag region at all. A transformed-away drag
-           element can still claim its untransformed box at the OS hit-test,
-           which would swallow clicks across the top of the card. */
+        /* Fades in once at launch. Switching window layout leaves it where
+           it is, unless it's on hover: then it slides off with the sidebar
+           going compact, and back in coming out of it. */
+        animation: modeAnim === 'to-compact' && compactTopBar === 'hover' ? `sthTopOut ${MODE_EASE}`
+          : modeAnim === 'to-standard' && compactTopBar === 'hover' ? `sthTopIn ${MODE_EASE}`
+          : modeSeen.current ? 'none' : 'stFadeIn 0.6s ease both',
         WebkitAppRegion: topbarRegion,
       }}
         onAnimationEnd={refreshDragRegion}
@@ -3544,6 +3531,8 @@ export default function StudioHome({
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', minWidth: 0, paddingRight: 10 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, WebkitAppRegion: 'no-drag' }}>
           {/* Dark mode, one click from anywhere (see DarkModeButton). */}
+          {/* Friends: the list drops down under the button (social/Social.jsx). */}
+          <FriendsButton />
           <DarkModeButton on={dark} onToggle={() => setThemeKey('darkMode', !dark)} />
           <NotificationsButton />
           <button
@@ -3564,6 +3553,8 @@ export default function StudioHome({
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
             </svg>
           </button>
+          {/* You: your card, or Sign In with Discord. */}
+          <MeButton />
           <WindowControls inline />
         </div>
         </div>
@@ -3582,12 +3573,15 @@ export default function StudioHome({
         /* Left inset = the window gutter; right inset = the gap to the card. */
         padding: '0 var(--gap) 0 var(--gutter)',
         WebkitAppRegion: 'no-drag',
-        /* Compact: a floating card over the content, parked off the left edge
-           until the pointer touches it. Same background as the shell so it
-           reads as the sidebar you already know, lifted. */
+        /* Compact: a floating card over the content, below the top bar,
+           parked off the left edge until the pointer touches it. Same
+           background as the shell so it reads as the sidebar you already
+           know, lifted. */
         animation: modeAnim === 'to-compact' ? `sthSideOut ${MODE_EASE}` : modeAnim === 'to-standard' ? `sthSideIn ${MODE_EASE}` : undefined,
         ...(chromeCompact ? {
-          top: 'var(--gutter)', left: 'var(--gutter)', bottom: 'var(--np-reserve)',
+          /* Level with the page it slides over: below the top bar, or one
+             gutter from the top while the bar is tucked away on hover. */
+          top: 'var(--shell-top)', left: 'var(--gutter)', bottom: 'var(--np-reserve)',
           width: SIDEBAR_W - 16, zIndex: 45, padding: '6px 8px 8px',
           background: `var(--st-dark-float, rgb(${theme.bg}))`, border: '1px solid var(--border)', borderRadius: 'var(--r-card)',
           boxShadow: '0 18px 48px rgba(0,0,0,0.5)',
@@ -3862,12 +3856,10 @@ export default function StudioHome({
               compactViz={compactViz}
               compactVizCover={compactVizCover}
               connState={connState}
-              discordAppId={discordAppId}
               discordHideWhenPaused={discordHideWhenPaused}
               discordPresenceDetail={discordPresenceDetail}
               discordPresenceEnabled={discordPresenceEnabled}
               discordStatus={discordStatus}
-              imgbbApiKey={imgbbApiKey}
               listDensity={listDensity}
               navStyle={navStyle}
               npAnimatedBg={npAnimatedBg}
@@ -3876,23 +3868,20 @@ export default function StudioHome({
               onClearEverything={onClearEverything}
               onClearLibrary={onClearLibrary}
               onReplayOnboarding={onReplayOnboarding}
-              onSetDiscordAppId={onSetDiscordAppId}
               onSetDiscordHideWhenPaused={onSetDiscordHideWhenPaused}
               onSetDiscordPresenceDetail={onSetDiscordPresenceDetail}
               onSetDiscordPresenceEnabled={onSetDiscordPresenceEnabled}
-              onSetImgbbApiKey={onSetImgbbApiKey}
               uiFontId={uiFontId}
               onSetUiFontId={onSetUiFontId}
               onSetTransitionMode={onSetTransitionMode}
               normalization={normalization}
               onSetNormalization={onSetNormalization}
-              eq={eq}
-              eqHeadroom={eqHeadroom}
-              onSetEq={onSetEq}
               onSpotifyCredsSaved={onSpotifyCredsSaved}
               pickAccentFixed={pickAccentFixed}
               pickAccentMode={pickAccentMode}
               pickCompactMode={pickCompactMode}
+              compactTopBar={compactTopBar}
+              pickCompactTopBar={pickCompactTopBar}
               pickCompactViz={pickCompactViz}
               pickListDensity={pickListDensity}
               pickNpBarColor={pickNpBarColor}
@@ -3945,7 +3934,7 @@ export default function StudioHome({
           ? library.filter((x) => (x.album || '').toLowerCase() === (t.album || '').toLowerCase()
               && primaryArtistOf(x).toLowerCase() === primaryArtistOf(t).toLowerCase())
           : [];
-        const close = () => { setRowMenu(null); setPlSub(null); setDispSub(false); };
+        const close = () => { setRowMenu(null); setPlSub(null); setDispSub(false); setSfSub(false); };
         const inPls = saved ? playlists.filter((p) => (p.trackIds || []).includes(t.id)) : [];
         const sid = row?.spotifyId || t.spotifyId || spotifyIdOf(t) || null;
         const artistName = row ? String(row.artists || '').split(', ')[0] : primaryArtistOf(t);
@@ -4105,7 +4094,7 @@ export default function StudioHome({
                   clicking one that has it (ticked) takes it out. */}
               {onAddTracksToPlaylist && !row?.notOut ? (
                 <div style={{ position: 'relative' }}
-                  onMouseEnter={() => { clearTimeout(plSubTimer.current); setDispSub(false); setPlSub((c) => c || {}); }}
+                  onMouseEnter={() => { clearTimeout(plSubTimer.current); setDispSub(false); setSfSub(false); setPlSub((c) => c || {}); }}
                   onMouseLeave={(e) => { clearTimeout(plSubTimer.current); const host = e.currentTarget; plSubTimer.current = setTimeout(() => { if (!host.contains(document.activeElement) || document.activeElement?.tagName !== 'INPUT') setPlSub(null); }, 220); }}>
                   <MenuItem accentRgb={acc} onClick={() => setPlSub((c) => c || {})}
                     icon={<><rect x="3" y="3" width="18" height="18" rx="5" /><path d="M12 8.5v7M8.5 12h7" /></>}
@@ -4124,6 +4113,11 @@ export default function StudioHome({
                   ) : null}
                 </div>
               ) : null}
+              {/* Send to Friend: your friends beside the menu, one click to send it into your chat. */}
+              <div onMouseLeave={() => { clearTimeout(sfSubTimer.current); sfSubTimer.current = setTimeout(() => { if (document.activeElement?.tagName !== 'INPUT') setSfSub(false); }, 220); }}>
+                <SendToFriendItem track={t} coverFor={coverFor} accentRgb={acc} subOnLeft={subOnLeft} open={sfSub}
+                  onOpen={() => { clearTimeout(sfSubTimer.current); setPlSub(null); setDispSub(false); setSfSub(true); }} onDone={close} />
+              </div>
               {!saved && row && !row.notOut ? (
                 <MenuItem accentRgb={acc} onClick={() => { downloadSpotifyRow(row, { noPicker: true }); close(); }}
                   icon={<><circle cx="12" cy="12" r="9" /><path d="M12 8v8M8 12h8" /></>} label="Save to library" />
@@ -4178,7 +4172,7 @@ export default function StudioHome({
                   is only about the song. */}
               {rowMenu.bar ? (
                 <div style={{ position: 'relative' }}
-                  onMouseEnter={() => { clearTimeout(dispSubTimer.current); setPlSub(null); setDispSub(true); }}
+                  onMouseEnter={() => { clearTimeout(dispSubTimer.current); setPlSub(null); setSfSub(false); setDispSub(true); }}
                   onMouseLeave={() => { clearTimeout(dispSubTimer.current); dispSubTimer.current = setTimeout(() => setDispSub(false), 220); }}>
                   <MenuItem accentRgb={acc} onClick={() => setDispSub(true)}
                     icon={<><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 21h8M12 17v4" /></>}
@@ -4189,9 +4183,6 @@ export default function StudioHome({
                         position: 'absolute', bottom: -6, [subOnLeft ? 'right' : 'left']: 'calc(100% + 9px)',
                         width: 290, ...MENU_SURFACE, animation: 'stFadeUp 0.12s ease both',
                       }}>
-                      <MenuItem accentRgb={acc} onClick={() => { close(); setNpFull((v) => !v); }}
-                        icon={<path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" />}
-                        label={npFull ? 'Exit Fullscreen' : 'Enter Fullscreen'} keys={keysText('fullscreen')} />
                       <MenuItem accentRgb={acc} onClick={() => { close(); setThemeKey('darkMode', !dark); }}
                         icon={<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />}
                         label={dark ? 'Turn Off Dark Mode' : 'Turn On Dark Mode'} keys={keysText('darkMode')} />
@@ -4202,9 +4193,7 @@ export default function StudioHome({
                           icon={<path d="M12 3.2c3.4 3.6 5.4 6.2 5.4 8.9a5.4 5.4 0 1 1-10.8 0c0-2.7 2-5.3 5.4-8.9z" />}
                           label={npAnimatedBg ? 'Turn Off Immerse' : 'Turn On Immerse'} keys={keysText('immerse')} />
                       ) : null}
-                      {/* The color strip hangs off the Now Playing bar, which isn't
-                          mounted in fullscreen, so the item goes with it. */}
-                      {!npFull && !dark ? (
+                      {!dark ? (
                         <MenuItem accentRgb={acc} onClick={() => { close(); setColourStripReq((n) => n + 1); }}
                           icon={<><circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" /></>}
                           label="Change Colors" keys={keysText('colour')} />
@@ -4434,10 +4423,9 @@ export default function StudioHome({
 
       {/* Now Playing bar. Rendered at the ROOT so it persists across every
           section — it used to be mounted inside the library branch, so it
-          vanished the moment you left that tab. Hidden while the fullscreen
-          panel is up, since that owns its own transport. */}
+          vanished the moment you left that tab. */}
       {/* Enlarged cover art. Rendered outside the bar's own conditional so it
-          survives the bar being hidden underneath it (fullscreen, library
+          survives the bar being hidden underneath it (library
           expanded) rather than unmounting mid-view. */}
       {coverZoom ? (
         <CoverLightbox
@@ -4450,7 +4438,7 @@ export default function StudioHome({
         />
       ) : null}
 
-      {currentTrack && !npFull ? (
+      {currentTrack ? (
         <>
           {/* In a listen along session: who you're with, just above the bar. */}
           {stripShown ? (
@@ -4503,7 +4491,6 @@ export default function StudioHome({
           immersePalette={immersePalette}
           immerseOn={npAnim}
           onToggleImmerse={toggleNpAnimatedBg}
-          onFullscreen={() => setNpFull(true)}
           onToggleQueue={() => toggleNpPanel('queue')}
           queueOpen={npPanelOpen && npPanelTab === 'queue'}
           onToggleLyrics={() => toggleNpPanel('lyrics')}
@@ -4544,7 +4531,7 @@ export default function StudioHome({
       ) : null}
 
       <NowPlayingPanelDock
-        open={npPanelOpen && !!currentTrack && !npFull}
+        open={npPanelOpen && !!currentTrack}
         tab={npPanelTab}
         onTab={(t) => setPanel(true, t)}
         onClose={() => setPanel(false)}
@@ -4570,81 +4557,16 @@ export default function StudioHome({
         onSelectTrack={(t) => onPlayTrack?.(t, queue)}
         lyricsData={lyricsData}
         onLyricsSaved={onLyricsSaved}
-        /* Lyric browser + share, driven by the SAME state the fullscreen
-           stage uses. The dock is hidden whenever the expanded view is open
-           (see `open=` above), so the two surfaces can never both be driving
-           a selection — which is why one set of state serves both. */
+        /* Lyric browser + share, driven by StudioHome's lyric state. */
         onBrowseLyrics={onPickLyrics && currentTrack ? () => setLyricsPickReq((n2) => n2 + 1) : null}
         lyricSelection={lyricSel}
         onLyricSelectStart={startLyricSel}
         onLyricSelectLine={extendLyricSel}
         onSeek={onSeek}
-        /* Opens fullscreen on the tab the dock was showing, so the thing
-           you were reading carries over instead of disappearing. */
-        onExpand={() => { setNpFullTab(npPanelTab); try { localStorage.setItem('studio:npFullTab', npPanelTab || ''); } catch { /* ignore */ } setNpFull(true); }}
         artistInfo={artistInfo}
         plays={currentTrack ? playCountFor(currentTrack.id) : 0}
         credits={panelCredits}
       />
-
-      {npFull && currentTrack ? (
-        <NowPlayingFullView
-          dark={dark}
-          track={currentTrack}
-          art={coverFor(currentTrack)}
-          accent={accent}
-          isPlaying={isPlaying}
-          onSeek={onSeek}
-          onTogglePlay={onTogglePlay}
-          onPrev={onPrev}
-          onNext={onNext}
-          shuffleOn={shuffleOn}
-          repeat={repeat}
-          onToggleShuffle={onToggleShuffle}
-          onToggleRepeat={onToggleRepeat}
-          volume={volume}
-          onSetVolume={onSetVolume}
-          gainBoost={gainBoost}
-          onSetGainBoost={onSetGainBoost}
-          getGainReduction={getGainReduction}
-          onToggleFavorite={onToggleFavorite}
-          savedTrack={npSaved}
-          onSaveToLibrary={saveCurrentToLibrary}
-          saveBusy={npSaveBusy}
-          saveFailed={npSaveFailed}
-          onAddToPlaylist={onAddTracksToPlaylist ? (e, t) => {
-            const r = e.currentTarget.getBoundingClientRect();
-            openPlaylistPicker(t, { x: Math.max(12, r.left + r.width / 2 - 144), y: r.top - 10, above: true });
-          } : null}
-          onMore={openBarMenu}
-          onCopyLink={copySpotifyLink}
-          copyBusy={sharing === currentTrack.id}
-          onZoomCover={openCoverZoom}
-          animatedBg={npAnim}
-          immersePalette={immersePalette}
-          tab={npFullTab}
-          onTab={pickNpFullTab}
-          onClose={() => setNpFull(false)}
-          coverFor={coverFor}
-          upNext={queueIndex >= 0 ? queue.slice(queueIndex + 1) : []}
-          onSelectTrack={(t) => onPlayTrack?.(t, queue)}
-          onReorderQueue={onReorderQueue}
-          onClearQueue={clearUpNext}
-          onQueueMenu={openQueueMenu}
-          playSource={playSource}
-          onOpenSource={openQueueSource}
-          queueOffset={queueIndex >= 0 ? queueIndex + 1 : 0}
-          lyricsData={lyricsData}
-          onLyricsSaved={onLyricsSaved}
-          onBrowseLyrics={onPickLyrics ? () => setLyricsPickReq((n2) => n2 + 1) : null}
-          lyricSelection={lyricSel}
-          onLyricSelectStart={startLyricSel}
-          onLyricSelectLine={extendLyricSel}
-          artistInfo={artistInfo}
-        plays={currentTrack ? playCountFor(currentTrack.id) : 0}
-          credits={panelCredits}
-        />
-      ) : null}
 
       {/* ---- Lyric browser + share --------------------------------------
        * Driven by `lyricsPickReq`, `lyricSel` and `lyricShareOpen`; keep a
@@ -4666,14 +4588,13 @@ export default function StudioHome({
         />
       ) : null}
 
-      {/* Selection confirm bar. position:fixed and centred at the top, so it
-          reads the same whether the lines were picked in the dock or the
-          fullscreen stage. */}
+      {/* Selection confirm bar. position:fixed and centred at the top, below
+          the top bar, which shows in every window layout. */}
       {lyricSel && !lyricShareOpen ? (
         <div
           onClick={(e) => e.stopPropagation()}
           style={{
-            position: 'fixed', left: '50%', top: 26, transform: 'translateX(-50%)',
+            position: 'fixed', left: '50%', top: 'calc(var(--shell-top) + 14px)', transform: 'translateX(-50%)',
             zIndex: 45, display: 'flex', alignItems: 'center', gap: 12,
             padding: '9px 11px 9px 15px', borderRadius: 13,
             background: 'var(--st-dark-float, rgba(16,16,20,0.9))',
@@ -4750,6 +4671,10 @@ export default function StudioHome({
       {listenPanel ? (
         <ListenAlongPanel anchor={listenPanel} artFor={listenArt} lyrics={popoutLyrics} onClose={() => setListenPanel(null)} />
       ) : null}
+
+      {/* Profiles and friends: whatever those two top bar buttons open. */}
+      <SocialLayer onSearch={openPalette} library={library} playEvents={playEvents} coverFor={coverFor} onPlaySong={playShared} onTogglePlay={onTogglePlay}
+        discordPresenceEnabled={discordPresenceEnabled} onSetDiscordPresenceEnabled={onSetDiscordPresenceEnabled} />
 
       {plPicker ? (() => {
         const t = plPicker.track;

@@ -8,11 +8,10 @@ import { formatTime, getFileFormatLabel, parseGenres } from '../../lib/mediaUtil
 import PanelLyricsEditor from '../PanelLyricsEditor.jsx';
 import VolumeControl from '../VolumeControl.jsx';
 import { AnimatedGradientBg, FadeLayer, FadeSwap, LAYER_FADE_MS } from '../VisualEffects.jsx';
-import { PauseIcon, PlayIcon } from '../sharedUI.jsx';
+import { PlayIcon } from '../sharedUI.jsx';
 import { PlainLyrics, SyncedLyrics } from '../Lyrics.jsx';
-import { NP_FULL_TABS, NP_PANEL_TABS, NP_PANEL_W } from './constants.js';
+import { NP_PANEL_TABS, NP_PANEL_W } from './constants.js';
 import { EmptyState, MENU_SURFACE, MI, PauseGlyph, PlayGlyph, PlayingBars } from './common.jsx';
-import { coverLayers } from '../../lib/coverUrl.js';
 import { useStudioFollows, isStudioFollowed, followArtist, unfollowArtist } from '../../lib/studioFollows.js';
 import { playContextFor } from '../../lib/playContext.js';
 import { spotifyIdOf } from '../../lib/spotifyMediaElement.js';
@@ -21,233 +20,6 @@ import { BoundedMap } from '../../lib/boundedMap.js';
 
 /* The Spotify ids of a song's artists, when it was played from a Spotify page. */
 const artistIdsOf = (t) => playContextFor(spotifyIdOf(t))?.artistIds || null;
-
-export function NowPlayingFullView({
-  track, art, accent, isPlaying = false, onSeek,
-  onTogglePlay, onPrev, onNext, shuffleOn = false, repeat = 'off', onToggleShuffle, onToggleRepeat,
-  volume = 1, onSetVolume, gainBoost = 1, onSetGainBoost, getGainReduction = null, onToggleFavorite, onAddToPlaylist, onMore,
-  savedTrack = null, onSaveToLibrary = null, saveBusy = false, saveFailed = false,
-  onCopyLink, copyBusy = false, onZoomCover,
-  animatedBg = false, immersePalette = null, dark = false,
-  tab = null, onTab, onClose,
-  coverFor, upNext = [], onSelectTrack, onReorderQueue, onClearQueue, queueOffset = 0,
-  lyricsData, onLyricsSaved, onBrowseLyrics,
-  lyricSelection = null, onLyricSelectStart, onLyricSelectLine,
-  artistInfo, credits, plays = 0, onQueueMenu = null, playSource = null, onOpenSource = null,
-}) {
-  const acc = readableAccent(accent);
-  const currentTime = usePlaybackTime();
-  const dur = Number.isFinite(track.duration) && track.duration > 0 ? track.duration : 0;
-
-  /* Scrubbing — same contract as the bar: follow the pointer while held,
-     seek once on release. */
-  const [scrub, setScrub] = useState(null);
-  const seekRef = useRef(null);
-  const posFrom = (x) => {
-    const el = seekRef.current; if (!el) return 0;
-    const r = el.getBoundingClientRect();
-    return Math.min(1, Math.max(0, (x - r.left) / r.width));
-  };
-  const beginScrub = (e) => {
-    if (!onSeek || !dur) return;
-    e.preventDefault();
-    setScrub(posFrom(e.clientX));
-    const move = (ev) => setScrub(posFrom(ev.clientX));
-    const up = (ev) => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      setScrub(null);
-      onSeek(posFrom(ev.clientX) * dur);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-  };
-  const onSeekKey = (e) => {
-    if (!onSeek || !dur) return;
-    if (e.key === 'ArrowRight') { e.preventDefault(); onSeek(Math.min(dur, currentTime + 5)); }
-    if (e.key === 'ArrowLeft') { e.preventDefault(); onSeek(Math.max(0, currentTime - 5)); }
-  };
-  const shownTime = scrub != null ? scrub * dur : currentTime;
-  const fillRef = useRef(null);
-  useProgressFill(fillRef, dur, isPlaying, scrub);
-  const fmt = (sec) => {
-    if (!Number.isFinite(sec) || sec < 0) return '0:00';
-    return `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
-  };
-
-
-  const gradBase = immersePalette?.accent || accent;
-  const gradMid = immersePalette?.mid || gradBase.split(',').map((n) => Math.round(Number(n) * 0.82)).join(', ');
-  const gradWash = immersePalette?.wash || gradBase.split(',').map((n) => Math.round(Number(n) * 0.45)).join(', ');
-
-  const meta2 = [track.artist, track.album].filter(Boolean);
-
-  return (
-    <div className={`sth-full${tab ? ' has-panel' : ''}`} role="dialog" aria-modal="true" aria-label="Now playing, fullscreen">
-      {/* Backdrop: Immerse's moving gradient when that's on, otherwise the
-          artwork blurred under a scrim — the dock's cover treatment, scaled
-          up. Both sit behind everything and take no pointer events. */}
-      <FadeLayer show={!!animatedBg} className="sth-full-bg" style={{ zIndex: 1 }}>
-        <AnimatedGradientBg field accent={gradBase} mid={gradMid} wash={gradWash} coverUrl={art} isPlaying={isPlaying} vignette={false} brightness={1} />
-      </FadeLayer>
-      {/* The blurred cover and the scrim cross-fade as Immerse, Dark mode or
-          the song changes, rather than cutting. */}
-      <FadeSwap swapKey={!animatedBg && art && !dark ? `cover:${art}` : 'none'} style={{ zIndex: 0 }}>
-        {!animatedBg && art && !dark ? (
-          <div aria-hidden className="sth-full-bg" style={{
-            inset: -80, backgroundImage: `url("${art}")`, backgroundSize: 'cover', backgroundPosition: 'center',
-            filter: 'blur(80px) saturate(1.6)', opacity: 0.55,
-          }} />
-        ) : null}
-      </FadeSwap>
-      <FadeSwap swapKey={dark ? 'dark' : `tint:${acc}`} style={{ zIndex: 0 }}>
-        <div aria-hidden className="sth-full-bg" style={{
-          /* Dark mode: one flat dark, the pages' own. No glow: a faint
-             gradient over near-black shows as bands. */
-          background: dark
-            ? 'rgb(10, 10, 11)'
-            : `linear-gradient(180deg, rgba(0,0,0,0.30) 0%, rgba(0,0,0,0.46) 55%, rgba(0,0,0,0.62) 100%), linear-gradient(135deg, rgba(${acc},0.10), transparent 60%)`,
-        }} />
-      </FadeSwap>
-
-      {/* ---- Top strip: drag region, panel tabs, exit ---- */}
-      <div className="sth-full-top">
-        <span className="sth-full-eyebrow">Now Playing</span>
-        <span style={{ flex: 1 }} />
-        <div className="sth-full-tabs" role="tablist" aria-label="Side panel">
-          {NP_FULL_TABS.map(([id, label, key]) => (
-            <button key={id} type="button" role="tab" aria-selected={tab === id}
-              className={`sth-full-tab${tab === id ? ' on' : ''}`}
-              onClick={() => onTab?.(id)} title={`${label} (${key})`}>
-              {label}
-            </button>
-          ))}
-        </div>
-        <button type="button" className="sth-npbtn sth-full-exit" onClick={onClose}
-          title="Exit fullscreen (Esc)" aria-label="Exit fullscreen">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M8 3v3a2 2 0 0 1-2 2H3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3" />
-          </svg>
-        </button>
-      </div>
-
-      <div className="sth-full-body">
-        {/* ---- Stage: cover, song, transport — centred ---- */}
-        <section className="sth-full-stage">
-          {art && onZoomCover ? (
-            <button type="button" className="sth-full-cover" onClick={() => onZoomCover(art)}
-              title="View cover art" aria-label="View cover art full size"
-              style={{ backgroundImage: coverLayers(art), cursor: 'zoom-in' }} />
-          ) : (
-            <div className="sth-full-cover" style={{ backgroundImage: art ? coverLayers(art) : undefined }} />
-          )}
-
-          <div className="sth-full-meta">
-            {onCopyLink ? (
-              <button type="button" className="sth-full-title is-link" onClick={() => onCopyLink(track)} disabled={copyBusy}
-                title={copyBusy ? 'Looking up on Spotify…' : 'Click to copy Spotify link'}
-                aria-label={`Copy Spotify link for ${track.title}`}>{track.title}</button>
-            ) : (
-              <div className="sth-full-title">{track.title}</div>
-            )}
-            {meta2.length ? <div className="sth-full-sub" title={meta2.join(' · ')}>{meta2.join(' · ')}</div> : null}
-          </div>
-
-          <div className="sth-full-scrub">
-            <span className="sth-npbar-t st-num" style={{ textAlign: 'right' }}>{fmt(shownTime)}</span>
-            <div className="sth-npbar-seek" ref={seekRef}
-              onPointerDown={onSeek && dur ? beginScrub : undefined} onKeyDown={onSeekKey}
-              role="slider" aria-label="Seek" tabIndex={0}
-              aria-valuemin={0} aria-valuemax={Math.round(dur) || 0} aria-valuenow={Math.round(shownTime)}
-              aria-valuetext={`${fmt(shownTime)} of ${fmt(dur)}`}>
-              <div className="sth-npbar-seek-fill" ref={fillRef}>
-                <span className="sth-npbar-seek-knob" />
-              </div>
-            </div>
-            <span className="sth-npbar-t st-num">{fmt(dur)}</span>
-          </div>
-
-          <div className="sth-full-transport">
-            {onToggleShuffle ? (
-              <button type="button" className={`sth-npbtn is-toggle${shuffleOn ? ' is-on' : ''}`} onClick={onToggleShuffle}
-                title={shuffleOn ? 'Shuffle on' : 'Shuffle off'} aria-label="Shuffle" aria-pressed={shuffleOn}>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M16 3h5v5" /><path d="M4 20L21 3" /><path d="M21 16v5h-5" /><path d="M15 15l6 6" /><path d="M4 4l5 5" />
-                </svg>
-              </button>
-            ) : null}
-            {onPrev ? (
-              <button type="button" className="sth-npbtn sth-full-skip" onClick={onPrev} title="Previous" aria-label="Previous">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l-7 7 7 7" /></svg>
-              </button>
-            ) : null}
-            {onTogglePlay ? (
-              <button type="button" className="sth-full-play" onClick={onTogglePlay}
-                title={isPlaying ? 'Pause' : 'Play'} aria-label={isPlaying ? 'Pause' : 'Play'}>
-                {isPlaying ? <PauseIcon size={24} /> : <PlayIcon size={24} />}
-              </button>
-            ) : null}
-            {onNext ? (
-              <button type="button" className="sth-npbtn sth-full-skip" onClick={onNext} title="Next" aria-label="Next">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 5l7 7-7 7" /></svg>
-              </button>
-            ) : null}
-            {onToggleRepeat ? (
-              <button type="button" className={`sth-npbtn is-toggle${repeat !== 'off' ? ' is-on' : ''}`} onClick={onToggleRepeat}
-                title={repeat === 'one' ? 'Repeat this song' : repeat === 'all' ? 'Repeat queue' : 'Repeat off'}
-                aria-label={repeat === 'one' ? 'Repeat: this song' : repeat === 'all' ? 'Repeat: queue' : 'Repeat: off'} aria-pressed={repeat !== 'off'}>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="17 1 21 5 17 9" /><path d="M3 11V9a4 4 0 0 1 4-4h14" />
-                  <polyline points="7 23 3 19 7 15" /><path d="M21 13v2a4 4 0 0 1-4 4H3" />
-                  {repeat === 'one' ? <text x="12" y="15" textAnchor="middle" fontSize="9" fontWeight="700" fill="currentColor" stroke="none">1</text> : null}
-                </svg>
-              </button>
-            ) : null}
-          </div>
-
-          <div className="sth-full-actions">
-            <LibraryActions track={track} saved={savedTrack} onSave={onSaveToLibrary} saveBusy={saveBusy} saveFailed={saveFailed}
-              onToggleFavorite={onToggleFavorite} onAddToPlaylist={onAddToPlaylist} />
-            {onMore ? (
-              <button type="button" className="sth-npbtn" onClick={(e) => onMore(e, track)}
-                title="More" aria-label="More actions" aria-haspopup="menu">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="none">
-                  <circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" />
-                </svg>
-              </button>
-            ) : null}
-            {onSetVolume ? (
-              <>
-                <span aria-hidden className="sth-npbtn-rule" />
-                <VolumeControl volume={volume} onSetVolume={onSetVolume} width={96}
-                  boost={gainBoost} onSetBoost={onSetGainBoost} getGainReduction={getGainReduction} />
-              </>
-            ) : null}
-          </div>
-        </section>
-
-        {/* ---- Panel: lyrics / queue / info ---- */}
-        {tab ? (
-          <aside className="sth-full-panel" aria-label={tab === 'lyrics' ? 'Lyrics' : tab === 'queue' ? 'Queue' : 'Info'}>
-            {tab === 'queue' ? (
-              <QueueTab current={track} upNext={upNext} acc={acc} coverFor={coverFor}
-                onSelectTrack={onSelectTrack} isPlaying={isPlaying}
-                onReorder={onReorderQueue} onClear={onClearQueue} queueOffset={queueOffset} onRowMenu={onQueueMenu}
-                playSource={playSource} onOpenSource={onOpenSource} />
-            ) : tab === 'lyrics' ? (
-              <LyricsTab lyricsData={lyricsData} onLyricsSaved={onLyricsSaved} track={track}
-                onBrowseLyrics={onBrowseLyrics}
-                selection={lyricSelection} onSelectStart={onLyricSelectStart} onSelectLine={onLyricSelectLine}
-                accent={accent} onSeek={onSeek} />
-            ) : (
-              <InfoTab track={track} art={art} artistInfo={artistInfo} credits={credits} plays={plays} />
-            )}
-          </aside>
-        ) : null}
-      </div>
-    </div>
-  );
-}
 
 /* Stays mounted for a moment after it's closed so it can slide out, using
    the props it last had (the song can be gone by then). */
@@ -280,7 +52,7 @@ function PanelDockBody({
   upNext = [], onSelectTrack,
   lyricsData, onLyricsSaved, onBrowseLyrics,
   lyricSelection = null, onLyricSelectStart, onLyricSelectLine,
-  isPlaying = false, onSeek, onExpand,
+  isPlaying = false, onSeek,
   onReorderQueue, onClearQueue, queueOffset = 0,
   artistInfo, credits, plays = 0, onQueueMenu = null, playSource = null, onOpenSource = null,
 }) {
@@ -379,12 +151,6 @@ function PanelDockBody({
             );
           })}
           <div style={{ flex: 1 }} />
-          {onExpand ? (
-            <button type="button" onClick={onExpand} title="Open fullscreen" aria-label="Open fullscreen"
-              style={{ width: 26, height: 26, borderRadius: 8, border: 'none', background: 'rgba(var(--st-fg-rgb), 0.07)', color: 'rgba(var(--st-sub-rgb), 0.6)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round"><path d="M7 17L17 7M9 7h8v8" /></svg>
-            </button>
-          ) : null}
           <button type="button" onClick={onClose} title="Close panel" aria-label="Close panel"
             style={{ width: 26, height: 26, borderRadius: 8, border: 'none', background: 'rgba(var(--st-fg-rgb), 0.07)', color: 'rgba(var(--st-sub-rgb), 0.6)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
@@ -518,8 +284,8 @@ function QueueRow({
   );
 }
 
-/* Memoised, like InfoTab: the fullscreen view redraws as the song plays
-   (its scrubber), and neither tab needs to follow it. */
+/* Memoised, like InfoTab: the panel redraws as the song plays, and
+   neither tab needs to follow it. */
 const QueueTab = React.memo(function QueueTab({
   current, upNext, acc, coverFor, onSelectTrack, isPlaying = false,
   onReorder, onClear = null, queueOffset = 0, onRowMenu = null,
@@ -618,9 +384,8 @@ const Ly = ({ d, size = 14 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{d}</svg>
 );
 
-/* Accent on the playing line: a look to try, kept per install and shared by
-   the side panel and fullscreen (both mount their own LyricsTab, so a change
-   in one is broadcast to the other). */
+/* Accent on the playing line: a look to try, kept per install. A change is
+   broadcast, so every mounted LyricsTab follows it. */
 const LY_ACCENT_KEY = 'studio:lyricAccent';
 function useLyricAccent() {
   const [on, setOn] = useState(() => { try { return localStorage.getItem(LY_ACCENT_KEY) === '1'; } catch { return false; } });
@@ -695,8 +460,8 @@ function LyricsTab({
       {synced ? (
         /* Selection props make the lines shareable — click one, drag to
            extend. The confirm bar and the card overlay are rendered once at
-           the StudioHome level and are position:fixed, so they serve the dock
-           and the fullscreen stage without either owning them. */
+           the StudioHome level and are position:fixed, so the dock doesn't
+           own them. */
         <SyncedLyrics lines={synced} currentTime={currentTime} accent={accent} onSeek={onSeek} fontSize={16} lineHeight={1.5}
           activeColor={lineAccent ? acc : null}
           selection={selection} onSelectStart={onSelectStart} onSelectLine={onSelectLine} />
@@ -1332,13 +1097,11 @@ export function NowPlayingBar(props) {
   return props.track ? <NowPlayingBarBody {...props} /> : null;
 }
 
-function NowPlayingBarBody({ track, isPlaying, art, accent, immersePalette = null, onZoomCover, onCopyLink, copyBusy = false, onTogglePlay, onPrev, onNext, volume = 1, onSetVolume, gainBoost = 1, onSetGainBoost, getGainReduction = null, animatedBg = false, solidWash = null, onSeek, onFullscreen, onToggleQueue, queueOpen = false, onToggleLyrics, lyricsOpen = false, onToggleFavorite, onAddToPlaylist, onMore, onOpenArtist, from = null, fromLayout = 'artist', onOpenFrom = null, savedTrack = null, onSaveToLibrary = null, saveBusy = false, saveFailed = false, compact = false, shuffleOn = false, repeat = 'off', onToggleShuffle, onToggleRepeat, onHoverChange = null, splash = null, onListenAlong = null, listenCount = 0 }) {
+function NowPlayingBarBody({ track, isPlaying, art, accent, immersePalette = null, onZoomCover, onCopyLink, copyBusy = false, onTogglePlay, onPrev, onNext, volume = 1, onSetVolume, gainBoost = 1, onSetGainBoost, getGainReduction = null, animatedBg = false, solidWash = null, onSeek, onToggleQueue, queueOpen = false, onToggleLyrics, lyricsOpen = false, onToggleFavorite, onAddToPlaylist, onMore, onOpenArtist, from = null, fromLayout = 'artist', onOpenFrom = null, savedTrack = null, onSaveToLibrary = null, saveBusy = false, saveFailed = false, compact = false, shuffleOn = false, repeat = 'off', onToggleShuffle, onToggleRepeat, onHoverChange = null, splash = null, onListenAlong = null, listenCount = 0 }) {
   const currentTime = usePlaybackTime();
   /* 0.82 / 0.45, not 0.55 / 0.22. These feed AnimatedGradientBg's mid and
      wash stops; at the old values the gradient started dark before anything
-     else touched it. The fullscreen stage keeps the darker pair because it
-     fills the screen behind large type — an 84px bar doesn't have that
-     problem. */
+     else touched it. */
   /* Immerse shows the RECORD. Its three colours are three colours FROM the
      sleeve, not one value scaled to 82% and 45% of itself — that only ever
      produced three shades of the same thing, which is what made it look like
@@ -1391,7 +1154,7 @@ function NowPlayingBarBody({ track, isPlaying, art, accent, immersePalette = nul
        four corners, 86px tall. Three zones: 282 | flexible | 282. The scrubber
        sits directly under the transport at 420px instead of spanning the bar,
        which is what made the old bar read as two storeys that didn't line up.
-       Copy-link, colour and fullscreen moved into the overflow menu. */
+       Copy-link and colour moved into the overflow menu. */
     <div className="sth-npbar" role="region" aria-label="Now playing" style={{
       ...(solidWash ? { background: `rgb(${solidWash})` } : (animatedBg ? { background: '#000' } : null)),
       /* Under a splash the bar keeps its old color until the paint has
@@ -1549,14 +1312,6 @@ function NowPlayingBarBody({ track, isPlaying, art, accent, immersePalette = nul
                 {/* Lyrics: a speech bubble with quote marks. */}
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M6.6 4.5h10.8a3 3 0 0 1 3 3v6.6a3 3 0 0 1-3 3H12l-3.9 3.4v-3.4H6.6a3 3 0 0 1-3-3V7.5a3 3 0 0 1 3-3z" /><path fill="currentColor" stroke="none" d="M9.90 8.30A1.30 1.30 0 0 1 11.20 9.60C11.20 11.20 10.30 12.40 8.80 13.00L8.50 12.50C9.40 12.00 9.80 11.40 9.90 10.90A1.30 1.30 0 0 1 9.90 8.30Z M14.30 8.30A1.30 1.30 0 0 1 15.60 9.60C15.60 11.20 14.70 12.40 13.20 13.00L12.90 12.50C13.80 12.00 14.20 11.40 14.30 10.90A1.30 1.30 0 0 1 14.30 8.30Z" />
-                </svg>
-              </button>
-            ) : null}
-            {onFullscreen ? (
-              <button type="button" className="sth-npbtn" onClick={onFullscreen}
-                title="Fullscreen" aria-label="Open fullscreen player">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" />
                 </svg>
               </button>
             ) : null}

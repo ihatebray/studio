@@ -170,7 +170,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   spotifyPlayerBoost: (v) => ipcRenderer.invoke('spotifyPlayer:boost', v),
   spotifyPlayerSpeed: (v) => ipcRenderer.invoke('spotifyPlayer:speed', v),
   spotifyPlayerLeveling: (on, pregainDb) => ipcRenderer.invoke('spotifyPlayer:leveling', on, pregainDb),
-  spotifyPlayerEq: (settings) => ipcRenderer.invoke('spotifyPlayer:eq', settings),
   loudnessOf: (filePath) => ipcRenderer.invoke('loudness:get', filePath),
   loudnessQueue: (paths) => ipcRenderer.invoke('loudness:queue', paths),
   onSpotifyPlayerEvent: (cb) => {
@@ -184,6 +183,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
   spotifyFeedStudio: () => ipcRenderer.invoke('spotifyFeed:studio'),
   /* A Spotify song played past the halfway mark in Studio (listening.js). */
   recordListen: (track) => ipcRenderer.invoke('listening:record', track),
+  /* Spotify songs played since a time, for your profile's top songs. */
+  listensSince: (sinceMs) => ipcRenderer.invoke('listening:since', sinceMs),
+  // Your Studio account on this computer (account.js). The key stays in main.
+  accountStatus: () => ipcRenderer.invoke('account:status'),
+  accountSignIn: (relay) => ipcRenderer.invoke('account:signIn', relay),
+  accountCancelSignIn: () => ipcRenderer.invoke('account:cancelSignIn'),
+  accountCall: (method, path, body) => ipcRenderer.invoke('account:call', { method, path, body }),
+  accountUpload: (kind, bytes, type) => ipcRenderer.invoke('account:upload', { kind, bytes, type }),
+  accountWsSign: (nonce) => ipcRenderer.invoke('account:wsSign', nonce),
+  accountArt: (src) => ipcRenderer.invoke('account:art', src),
+  accountIdle: () => ipcRenderer.invoke('account:idle'),
+  accountSignOut: () => ipcRenderer.invoke('account:signOut', {}),
+  accountDelete: () => ipcRenderer.invoke('account:deleteAccount'),
+  onAccountSignedOut: (fn) => { const h = () => fn(); ipcRenderer.on('account:signedOut', h); return () => ipcRenderer.removeListener('account:signedOut', h); },
   /* Artists followed in Studio (follows.js), not on Spotify. */
   followsList: () => ipcRenderer.invoke('follows:list'),
   // Albums on the way from artists followed in Studio (countdowns.js).

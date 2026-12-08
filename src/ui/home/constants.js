@@ -116,7 +116,7 @@ export const THEME_DEFAULTS = {
      build one by picking near-blacks for each. While it's on, the surface
      settings below are kept but not used (see viewTheme). */
   darkMode: false,
-  pageSurface: 'cover',     // 'off' | 'colour' | 'cover' | 'coverFull'
+  pageSurface: 'coverFull', // 'coverFull' (the cover's color) | 'colour' (one you pick)
   pageColour: '32, 36, 47',  // the Now Playing bar's own default, so Color shows at once
   panelSurface: 'cover',    // 'black' | 'colour' | 'cover' | 'bar'
   panelColour: '32, 36, 47',
@@ -205,28 +205,6 @@ export const NP_PANEL_TABS = [
  * Open state is persisted by the caller, so the layout is stable across
  * navigation rather than re-shifting every time you come back to a page.
  */
-/**
- * Fullscreen Now Playing.
- *
- * One card over the whole window, 10px from every edge — the same inset
- * compact mode uses, so the two read as one family. The cover, the song and
- * the transport sit centred on their own; opening Lyrics, Queue or Info
- * slides a panel in on the right and the stage re-centres in what's left.
- * The panel is this view's own, not the side dock: the dock is suppressed
- * while this is up, and its three tab bodies (QueueTab, LyricsTab, InfoTab)
- * are reused here unchanged, so lyric editing, queue reordering and lyric
- * selection behave identically in both places.
- *
- * The strip across the top is the window's drag region — the top bar is
- * covered, and a frameless window needs something to hold.
- */
-/* Same order as the side panel's tabs. */
-export const NP_FULL_TABS = [
-  ['queue', 'Queue', 'Q'],
-  ['lyrics', 'Lyrics', 'L'],
-  ['info', 'Info', 'I'],
-];
-
 /* ---------------------------------------------------------------------------
  *  Colour picking, in Studio's own language.
  *

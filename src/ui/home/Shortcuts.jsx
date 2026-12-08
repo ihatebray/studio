@@ -40,7 +40,6 @@ export const SHORTCUTS = [
       { id: 'lyrics', label: 'Lyrics', keys: [['L']] },
       { id: 'info', label: 'Info', keys: [['I']] },
       { id: 'copyLink', label: 'Copy Spotify Link', keys: [['Mod', 'Shift', 'L']] },
-      { id: 'fullscreen', label: 'Fullscreen', keys: [['F'], ['Mod', 'Shift', 'F']] },
       { id: 'darkMode', label: 'Dark Mode', keys: [['Mod', 'Shift', 'D']] },
       { id: 'immerse', label: 'Immerse', keys: [['Mod', 'Shift', 'E']] },
       { id: 'colour', label: 'Change Colors', keys: [['Mod', 'Shift', 'P']] },
