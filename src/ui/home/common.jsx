@@ -2,6 +2,7 @@ import React from 'react';
 import { useIndicatorStyle } from '../../lib/playingIndicator.js';
 import { createPortal } from 'react-dom';
 import { PauseIcon, PlayIcon } from '../sharedUI.jsx';
+import { ShufflePath } from '../TransportIcons.jsx';
 import { titleCase } from '../../lib/format.js';
 
 export function rgbToHex(rgb) {
@@ -169,6 +170,8 @@ export const DIALOG_CSS = `
 .st-dlg-btn.is-secondary { border-color: rgba(var(--st-fg-rgb), 0.12); background: rgba(var(--st-fg-rgb), 0.05); color: var(--st-text); }
 .st-dlg-btn.is-secondary:not(:disabled):hover { background: rgba(var(--st-fg-rgb), 0.09); }
 .st-dlg-btn.is-primary { background: rgb(var(--accent-rgb)); color: var(--accent-ink, #000); }
+.st-dlg-btn.is-glass { border-color: rgba(var(--st-fg-rgb), 0.2); background: rgba(var(--st-fg-rgb), 0.17); color: var(--st-text); }
+.st-dlg-btn.is-glass:not(:disabled):hover { background: rgba(var(--st-fg-rgb), 0.25); }
 .st-dlg-btn.is-danger { border-color: rgba(230,90,90,0.5); background: rgba(230,90,90,0.2); color: rgb(245,160,160); }
 .st-dlg-btn.is-primary:not(:disabled):hover, .st-dlg-btn.is-danger:not(:disabled):hover { filter: brightness(1.1); }
 .st-dlg-input { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: var(--r-ctl-m); outline: none; border: 1px solid rgba(var(--st-fg-rgb), 0.12);
@@ -180,7 +183,7 @@ export const DIALOG_CSS = `
    Library, the square + always Add to Playlist. */
 export const MI = {
   play: <path d="M8 6.5v11l9.5-5.5z" />,
-  shuffle: <><path d="M16 3h5v5" /><path d="M4 20L21 3" /><path d="M21 16v5h-5" /><path d="M15 15l6 6" /><path d="M4 4l5 5" /></>,
+  shuffle: <ShufflePath />,
   next: <><path d="M4 6h10M4 12h10M4 18h6" /><path d="M17.5 14.5v6M14.5 17.5h6" /></>,
   queue: <><path d="M4 6h16M4 12h16M4 18h9" /><path d="M17 15.5v5.5" /><path d="M14.2 18.2h5.6" /></>,
   playlist: <><rect x="3" y="3" width="18" height="18" rx="5" /><path d="M12 8.5v7M8.5 12h7" /></>,
@@ -189,6 +192,8 @@ export const MI = {
   album: <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="2.5" /></>,
   open: <><path d="M4 6h12M4 12h12M4 18h8" /><path d="M16 15l3 3-3 3" /></>,
   link: <><path d="M4 12v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6" /><path d="M16 6l-4-4-4 4" /><path d="M12 2v14" /></>,
+  sync: <><path d="M20 11a8 8 0 0 0-14.3-3.9L4 9" /><path d="M4 4.5V9h4.5" /><path d="M4 13a8 8 0 0 0 14.3 3.9L20 15" /><path d="M20 19.5V15h-4.5" /></>,
+  window: <><path d="M14 4h6v6" /><path d="M20 4l-8.5 8.5" /><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" /></>,
   edit: <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z" />,
   trash: <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" />,
   follow: <><circle cx="9" cy="8" r="4" /><path d="M2 20c1.3-3.3 3.9-5 7-5s5.7 1.7 7 5" /><path d="M19 8v6M16 11h6" /></>,

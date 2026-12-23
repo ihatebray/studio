@@ -1,5 +1,52 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+/* Settings live in the window's storage (localStorage). That storage can
+   come back empty after an update (the installer closing Studio mid-write
+   damages it, and Chromium wipes it), which showed setup again and lost
+   every setting. A copy is kept in a file by the main process; if the
+   storage comes back without the "set up already" flag while the copy has
+   it, everything is put back before the page reads a thing. Replay Setup
+   and Delete Everything remove the flag on purpose, and the copy follows
+   them within seconds, so they still work. */
+(() => {
+  const KEEP = /^studio:/;
+  const MAX_VALUE = 512 * 1024;
+  let ls;
+  try { ls = window.localStorage; } catch { return; }
+  try {
+    const saved = ipcRenderer.sendSync('settings:loadBackup');
+    if (saved && typeof saved === 'object' && saved['studio:onboarded'] === '1' && ls.getItem('studio:onboarded') !== '1') {
+      for (const [k, v] of Object.entries(saved)) {
+        if (KEEP.test(k) && typeof v === 'string' && ls.getItem(k) == null) {
+          try { ls.setItem(k, v); } catch { /* full: skip that one */ }
+        }
+      }
+      console.warn('[settings] the window’s storage came back empty; restored it from the backup');
+    }
+  } catch { /* no backup yet */ }
+  let last = '';
+  const save = () => {
+    try {
+      const out = {};
+      for (let i = 0; i < ls.length; i += 1) {
+        const k = ls.key(i);
+        if (!k || !KEEP.test(k)) continue;
+        const v = ls.getItem(k);
+        if (v != null && v.length <= MAX_VALUE) out[k] = v;
+      }
+      const text = JSON.stringify(out);
+      if (text === last) return;
+      last = text;
+      ipcRenderer.send('settings:saveBackup', text);
+    } catch { /* try again next time */ }
+  };
+  setTimeout(save, 4000);
+  setInterval(save, 30_000);
+  window.addEventListener('beforeunload', save);
+  window.addEventListener('blur', save);
+  ipcRenderer.on('settings:saveNow', save);
+})();
+
 contextBridge.exposeInMainWorld('electronAPI', {
   /** Escape hatch if named helpers are missing on an older preload bundle. */
   invokeIpc: (channel, ...args) => ipcRenderer.invoke(channel, ...args),
@@ -52,6 +99,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   addTracksToPlaylist: (playlistId, trackIds) => ipcRenderer.invoke('playlists:addTracks', { playlistId, trackIds }),
   renamePlaylist: (id, name) => ipcRenderer.invoke('playlists:rename', { id, name }),
   removeTrackFromPlaylist: (playlistId, trackId) => ipcRenderer.invoke('playlists:removeTrack', { playlistId, trackId }),
+  playlistSyncRun: (opts) => ipcRenderer.invoke('playlistSync:run', opts),
+  playlistSyncSeed: (id, songs) => ipcRenderer.invoke('playlistSync:seed', { id, songs }),
+  playlistSyncUndo: (results) => ipcRenderer.invoke('playlistSync:undo', results),
   removeTracksFromPlaylist: (playlistId, trackIds) => ipcRenderer.invoke('playlists:removeTracks', { playlistId, trackIds }),
   reorderPlaylistTracks: (playlistId, trackIds) => ipcRenderer.invoke('playlists:reorder', { playlistId, trackIds }),
   spotifyGetCredsState: () => ipcRenderer.invoke('spotify:credsState'),

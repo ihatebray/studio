@@ -264,13 +264,13 @@ async function studioHome() {
 const PREVIEW_CAP = 300;
 const IMPORT_CAP = 20_000;
 
-async function playlistTracks(id, all = false) {
+export async function playlistTracks(id, all = false) {
   try { return await helperPlaylist(id, all); } catch (e) { console.warn('[playlist] helper route failed:', e?.message || e); }
   const rows = await paged(`/playlists/${encodeURIComponent(id)}/tracks?limit=100&market=from_token`, all ? IMPORT_CAP : PREVIEW_CAP);
   return rows.map((r) => shapeTrack(r?.track, { addedAt: r?.added_at })).filter(Boolean);
 }
 
-async function likedTracks(all = false) {
+export async function likedTracks(all = false) {
   try { return await helperLiked(all); } catch (e) { console.warn('[liked] helper route failed:', e?.message || e); }
   const rows = await paged('/me/tracks?limit=50&market=from_token', all ? IMPORT_CAP : PREVIEW_CAP);
   return rows.map((r) => shapeTrack(r?.track, { addedAt: r?.added_at })).filter(Boolean);

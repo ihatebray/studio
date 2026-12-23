@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ListenAlongIcon } from '../ListenAlong.jsx';
+import { PlayPauseIcon, RepeatIcon, ShuffleIcon } from '../TransportIcons.jsx';
 import { createPortal } from 'react-dom';
 import { readableAccent } from '../../lib/coverTheme.js';
 import { HeartBurst, heartAnim, useFavBurst } from './HeartBurst.jsx';
@@ -11,7 +12,7 @@ import { AnimatedGradientBg, FadeLayer, FadeSwap, LAYER_FADE_MS } from '../Visua
 import { PlayIcon } from '../sharedUI.jsx';
 import { PlainLyrics, SyncedLyrics } from '../Lyrics.jsx';
 import { NP_PANEL_TABS, NP_PANEL_W } from './constants.js';
-import { EmptyState, MENU_SURFACE, MI, PauseGlyph, PlayGlyph, PlayingBars } from './common.jsx';
+import { EmptyState, MENU_SURFACE, MI, PlayingBars } from './common.jsx';
 import { useStudioFollows, isStudioFollowed, followArtist, unfollowArtist } from '../../lib/studioFollows.js';
 import { playContextFor } from '../../lib/playContext.js';
 import { spotifyIdOf } from '../../lib/spotifyMediaElement.js';
@@ -1223,41 +1224,31 @@ function NowPlayingBarBody({ track, isPlaying, art, accent, immersePalette = nul
           <div className="sth-npbar-transport">
             {onToggleShuffle ? (
               <button type="button" className={`sth-npbtn is-toggle${shuffleOn ? ' is-on' : ''}`} onClick={onToggleShuffle}
-                title={shuffleOn ? 'Shuffle on' : 'Shuffle off'} aria-label="Shuffle" aria-pressed={shuffleOn}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M16 3h5v5" /><path d="M4 20L21 3" /><path d="M21 16v5h-5" /><path d="M15 15l6 6" /><path d="M4 4l5 5" />
-                </svg>
+                title={shuffleOn ? 'Shuffle On' : 'Shuffle Off'} aria-label="Shuffle" aria-pressed={shuffleOn}>
+                <ShuffleIcon on={!!shuffleOn} />
               </button>
             ) : null}
             {onPrev ? (
               <button type="button" className="sth-npbtn" onClick={onPrev} title="Previous" aria-label="Previous">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M15 5l-7 7 7 7" />
-                </svg>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" style={{ strokeWidth: 2 }} strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l-7 7 7 7" /></svg>
               </button>
             ) : null}
             {onTogglePlay ? (
               <button type="button" className="sth-npbar-play" onClick={onTogglePlay}
                 title={isPlaying ? 'Pause' : 'Play'} aria-label={isPlaying ? 'Pause' : 'Play'}>
-                {isPlaying ? <PauseGlyph size={17} /> : <PlayGlyph size={17} />}
+                <PlayPauseIcon playing={!!isPlaying} />
               </button>
             ) : null}
             {onNext ? (
               <button type="button" className="sth-npbtn" onClick={onNext} title="Next" aria-label="Next">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M9 5l7 7-7 7" />
-                </svg>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" style={{ strokeWidth: 2 }} strokeLinecap="round" strokeLinejoin="round"><path d="M9 5l7 7-7 7" /></svg>
               </button>
             ) : null}
             {onToggleRepeat ? (
               <button type="button" className={`sth-npbtn is-toggle${repeat !== 'off' ? ' is-on' : ''}`} onClick={onToggleRepeat}
-                title={repeat === 'one' ? 'Repeat this song' : repeat === 'all' ? 'Repeat queue' : 'Repeat off'}
+                title={repeat === 'one' ? 'Repeat One' : repeat === 'all' ? 'Repeat All' : 'Repeat Off'}
                 aria-label={repeat === 'one' ? 'Repeat: this song' : repeat === 'all' ? 'Repeat: queue' : 'Repeat: off'} aria-pressed={repeat !== 'off'}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="17 1 21 5 17 9" /><path d="M3 11V9a4 4 0 0 1 4-4h14" />
-                  <polyline points="7 23 3 19 7 15" /><path d="M21 13v2a4 4 0 0 1-4 4H3" />
-                  {repeat === 'one' ? <text x="12" y="15" textAnchor="middle" fontSize="9" fontWeight="700" fill="currentColor" stroke="none">1</text> : null}
-                </svg>
+                <RepeatIcon mode={repeat} />
               </button>
             ) : null}
           </div>

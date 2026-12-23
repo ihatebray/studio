@@ -46,6 +46,9 @@ const MAX_RECENT = 10;
 const MAX_MSGS = 300;      // kept per conversation, oldest dropped first
 const MSG_PAGE = 50;
 const MSG_RATE = 40;       // messages a minute, across every conversation
+const REACT_RATE = 60;     // reactions a minute
+/* The reactions a song in a chat can get (the app has an animation for each). */
+const REACTIONS = new Set(['heart', 'fire', 'pleading', 'crying']);
 /* Covers for what friends see (now playing, pinned records, on repeat):
    small copies of the covers Studio shows, kept per person, oldest unused
    ones dropped past the cap. */
@@ -98,7 +101,7 @@ const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 
 /* ===================================================== the Worker's part */
 
-const ME_OPS = new Set(['state', 'profile', 'status', 'now', 'stats', 'img', 'art', 'request', 'accept', 'decline', 'cancel', 'remove', 'block', 'unblock', 'view', 'devices', 'account', 'msg', 'msgs', 'read']);
+const ME_OPS = new Set(['state', 'profile', 'status', 'now', 'stats', 'img', 'art', 'request', 'accept', 'decline', 'cancel', 'remove', 'block', 'unblock', 'view', 'devices', 'account', 'msg', 'react', 'msgs', 'read']);
 
 export async function handleSocial(req, env, url, parts) {
   const dir = () => env.DIR.get(env.DIR.idFromName('dir'));
@@ -317,6 +320,21 @@ export class User {
     try { const r = await this.peer(uid).fetch(`https://u/int/${path}`, { method: 'POST', body: JSON.stringify({ from: this.u.uid, ...body }) }); return await r.json(); } catch { return null; }
   }
   async chat(uid) { return (await this.ctx.storage.get(`c:${uid}`)) || []; }
+  /* A reaction on a song in a chat: msg.reacts is { emoji: [uid, …] }.
+     Several per person, each emoji once. Returns the message's reactions,
+     or null when there's no such song message. */
+  async react(withUid, id, emoji, who, on) {
+    const list = await this.chat(withUid);
+    const msg = list.find((x) => x.id === id);
+    if (!msg || !msg.song) return null;
+    const reacts = { ...(msg.reacts || {}) };
+    const set = new Set(reacts[emoji] || []);
+    if (on) set.add(who); else set.delete(who);
+    if (set.size) reacts[emoji] = [...set]; else delete reacts[emoji];
+    if (Object.keys(reacts).length) msg.reacts = reacts; else delete msg.reacts;
+    await this.ctx.storage.put(`c:${withUid}`, list);
+    return msg.reacts || {};
+  }
   async forgetChat(uid) { await this.ctx.storage.delete(`c:${uid}`); if (this.u?.unread) delete this.u.unread[uid]; }
   event(kind, text) { this.u.events = [{ kind, text, at: Date.now() }, ...(this.u.events || [])].slice(0, MAX_EVENTS); }
 
@@ -597,6 +615,14 @@ export class User {
         this.push({ t: 'msg', uid: from, msg, unread: this.u.unread[from] });
         return json({ ok: true });
       }
+      case 'react': {
+        if (!this.f[from] || this.u.blocked[from]) return json({ ok: false, error: 'You’re not friends any more.' });
+        if (!REACTIONS.has(b.emoji)) return json({ ok: false });
+        const reacts = await this.react(from, String(b.id || ''), b.emoji, from, !!b.on);
+        if (!reacts) return json({ ok: false, error: 'That song isn’t in your chat any more.' });
+        this.push({ t: 'react', uid: from, id: b.id, reacts, by: from, emoji: b.emoji, on: !!b.on });
+        return json({ ok: true });
+      }
       case 'card': if (this.f[from]) { this.f[from].card = b.card; await this.save(); this.push({ t: 'card', uid: from, card: b.card }); } return json({ ok: true });
       case 'pres': if (this.f[from]) { this.f[from].pres = b.pres; await this.save(); this.push({ t: 'pres', uid: from, pres: b.pres }); } return json({ ok: true });
       case 'view': {
@@ -774,6 +800,28 @@ export class User {
         // Your other computers see it too.
         this.push({ t: 'msg', uid: to, msg, unread: u.unread?.[to] || 0 });
         return json({ ok: true, msg });
+      }
+      case 'react': {
+        if (m !== 'POST') break;
+        const to = String(b.to || '');
+        if (!this.f[to]) return err(403, 'You can only react in a chat with a friend.');
+        const emoji = String(b.emoji || '');
+        if (!REACTIONS.has(emoji)) return err(400, 'That reaction isn’t one Studio has.');
+        const id = String(b.id || '');
+        const on = b.on !== false;
+        const t = Date.now();
+        u.reactRate = (u.reactRate || []).filter((x) => t - x < 60_000);
+        if (u.reactRate.length >= REACT_RATE) return err(429, 'Slow down a little, then try again.');
+        u.reactRate.push(t);
+        if (!(await this.chat(to)).some((x) => x.id === id && x.song)) return err(404, 'That song isn’t in this chat any more.');
+        // Theirs first, so both copies only ever change together.
+        const r = await this.tell(to, 'react', { id, emoji, on });
+        if (!r?.ok) { await this.save(); return err(409, r?.error || 'That reaction didn’t go through. Try again.'); }
+        const reacts = await this.react(to, id, emoji, u.uid, on);
+        await this.save();
+        // Your other computers see it too.
+        this.push({ t: 'react', uid: to, id, reacts, by: u.uid, emoji, on });
+        return json({ ok: true, reacts });
       }
       case 'msgs': {
         if (m !== 'GET' || !arg) break;

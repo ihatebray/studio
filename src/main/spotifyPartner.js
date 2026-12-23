@@ -778,6 +778,29 @@ export async function paged(first, cap = 2000) {
   return out;
 }
 
+/** A string that changes when a playlist does ('liked' for Liked Songs), or
+ *  null when Spotify won't say. One small request, asked quietly: a refusal
+ *  only means Auto Sync reads the songs instead. */
+export async function playlistStamp(id) {
+  if (webApiBlockedUntil > Date.now()) return null;
+  const liked = id === 'liked';
+  const res = await fetch(`${WEB_API}${liked ? '/me/tracks?limit=1' : `/playlists/${encodeURIComponent(id)}?fields=snapshot_id`}`, {
+    headers: { Authorization: `Bearer ${await accessToken()}` }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (res.status === 429) webApiBlockedUntil = Math.max(webApiBlockedUntil, Date.now() + retryAfterOf(res) * 1000);
+  if (!res.ok) return null;
+  const j = await res.json();
+  if (!liked) return j?.snapshot_id ? String(j.snapshot_id) : null;
+  return j?.total != null ? `${j.total}:${j.items?.[0]?.added_at || ''}` : null;
+}
+
+/** When each song joined a playlist: Map(song id → ms), or null. */
+export async function playlistDates(id) {
+  if (webApiBlockedUntil > Date.now()) return null;
+  const rows = await paged(id === 'liked' ? '/me/tracks?limit=50' : `/playlists/${encodeURIComponent(id)}/tracks?limit=100&fields=next,items(added_at,track(id))`, 20_000);
+  return new Map(rows.filter((r) => r?.track?.id && r.added_at).map((r) => [r.track.id, Date.parse(r.added_at) || 0]));
+}
+
 /* ------------------------------------------------------------- shaping */
 
 const img = (sources, want = 640) => {

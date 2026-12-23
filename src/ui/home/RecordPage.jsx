@@ -4,10 +4,10 @@ import { api } from '../../lib/format.js';
 import { formatTime, formatTotalMs } from '../../lib/mediaUtils.js';
 import { spotifyIdOf } from '../../lib/spotifyMediaElement.js';
 import { ExplicitBadge, HiResImg, PauseIcon, PlayIcon } from '../sharedUI.jsx';
-import { MI, ObjectMenu, PlayingBars, useRowDrag } from './common.jsx';
+import { ShufflePath } from '../TransportIcons.jsx';
+import { MI, ObjectMenu, PlayingBars } from './common.jsx';
 import { RowPlayButton } from './Library.jsx';
 import { BoundedMap } from '../../lib/boundedMap.js';
-import ScrollJump from './ScrollJump.jsx';
 
 /* A long tracklist renders only the rows near the screen, with spacers above
    and below standing in for the rest, so the scrollbar and the jump buttons
@@ -21,7 +21,7 @@ import ScrollJump from './ScrollJump.jsx';
 const WINDOW_FROM = 150;
 const WINDOW_OVER = 12;
 const WINDOW_STEP = 6;
-function TrackRows({ count, renderRow, className, empty }) {
+export function TrackRows({ count, renderRow, className, empty }) {
   const ref = useRef(null);
   const on = count > WINDOW_FROM;
   const [win, setWin] = useState({ first: 0, last: Math.min(count, 60) });
@@ -87,12 +87,10 @@ function TrackRows({ count, renderRow, className, empty }) {
 }
 
 
-/* Album and playlist pages: one layout for every record, yours or Spotify's.
-   The cover, the title block and the buttons sit at the top over a wash of
-   the cover's colour, the songs under them, then more by the artist. What
-   changes is only what you can do with it: your album edits and saves the
-   songs it's missing, your playlist edits, reorders and deletes, a Spotify
-   album or playlist saves. Search's album view (InstantSearch) is the same
+/* An album's page (a playlist has its own, PlaylistPage.jsx). The cover, the
+   title block and the buttons sit at the top over a wash of the cover's
+   colour, the songs under them, then more by the artist. Your album edits and
+   saves the songs it's missing. Search's album view (InstantSearch) is the same
    design in a panel.
 
    Colour: the whole page is the cover's colour, top to bottom. Dark mode is
@@ -141,8 +139,6 @@ const CSS = `
 .rp-cover { position: relative; flex-shrink: 0; overflow: hidden; width: clamp(170px, 18vw, 220px); aspect-ratio: 1; border-radius: 12px;
   background: rgba(255,255,255,0.06); box-shadow: 0 18px 50px rgba(0,0,0,0.38), 0 2px 8px rgba(0,0,0,0.28); }
 .rp-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.rp-mosaic { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; width: 100%; height: 100%; }
-.rp-cover.is-edit { cursor: pointer; }
 .rp-info { position: relative; min-width: 0; flex: 1; }
 .rp-kind { font-size: 12px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: rgba(255,255,255,0.72); }
 /* Pulled left a hair: a big title's first letter starts after the font's
@@ -174,7 +170,6 @@ const CSS = `
 .rp-cols { display: grid; align-items: center; column-gap: 12px; height: 34px; padding: 0 10px; margin-bottom: 6px;
   font-size: 10.5px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: rgba(255,255,255,0.45);
   box-shadow: inset 0 -1px 0 rgba(255,255,255,0.09); }
-.rp-art { width: 40px; height: 40px; border-radius: 6px; object-fit: cover; flex-shrink: 0; background: rgba(255,255,255,0.08); }
 .rp-empty { padding: 30px 10px; color: rgba(255,255,255,0.6); font-size: 14px; }
 .rp-list .sth-lrow.is-missing .rp-ttl { color: rgba(255,255,255,0.5) !important; }
 .rp-list .sth-lrow.is-missing .rp-sub, .rp-list .sth-lrow.is-missing .sth-lrow-dim, .rp-list .sth-lrow.is-missing .rp-art { opacity: 0.6; }
@@ -209,7 +204,7 @@ const CSS = `
 
 const ICONS = {
   back: <path d="M15 6l-6 6 6 6" />,
-  shuffle: <path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />,
+  shuffle: <ShufflePath />,
   edit: <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z" />,
   more: <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="2.8" />,
   save: <><circle cx="12" cy="12" r="8.5" /><path d="M12 8.5v7M8.5 12h7" /></>,
@@ -314,7 +309,7 @@ export const streamTrack = (row) => ({
 });
 
 export default function RecordPage({
-  data,          // detailData: { kind, title, by, art, customArt, mosaic, tracks }
+  data,          // detailData: { kind, title, by, art, tracks }
   tracks,        // after the in-page filter
   wash, deep,
   accUI,
@@ -322,42 +317,23 @@ export default function RecordPage({
   immerse = false, // Immerse: the field is drawn behind the page (LibraryPage)
   libDetailKey,
   currentTrack, isPlaying,
-  onPlayTrack, playFrom = null, onTogglePlay, onToggleFavorite, onRemoveFromPlaylist,
-  onMovePlaylistSong = null,   // (trackId, toIndex): a playlist's songs, by drag
+  onPlayTrack, playFrom = null, onTogglePlay, onToggleFavorite,
   canManage, openRowMenu,
   coverFor, playCountFor, showPlayCounts,
   libAlbums = [], onOpenAlbum, onGoArtist = null, onBack,
-  onChangeCover, onEditAlbum, onEditPlaylist, onDeletePlaylist,
+  onEditAlbum,
   onPlayNext, onAddToQueue, onAddToPlaylist,   // (tracks, name) / (tracks, name) / (trackIds) → the playlist list's props
   moreOpen, setMoreOpen,
   bridge = null,  // saveRow / saveState for Spotify rows (StudioHome's mySpotifyBridge)
   fullAlbum = false, // Settings → Layout → Album Songs: the whole album, not just your songs
 }) {
-  const isAlbum = data.kind === 'album';
-  const songDrag = useRowDrag(isAlbum ? null : onMovePlaylistSong);
-
-  /* A playlist without a cover of its own shows four of the albums inside
-     it, so it looks like what's in it rather than like its first song. */
-  const mosaic = useMemo(() => {
-    if (isAlbum || data.customArt) return null;
-    if (data.mosaic) return data.mosaic;
-    const seen = [];
-    for (const t of data.tracks) {
-      const a = coverFor(t);
-      if (a && !seen.includes(a)) seen.push(a);
-      if (seen.length === 4) break;
-    }
-    return seen.length === 4 ? seen : null;
-  }, [isAlbum, data.customArt, data.mosaic, data.tracks, coverFor]);
-
   /* Under the list: the artist's other albums in your library. */
   const moreAlbums = useMemo(() => {
-    if (!isAlbum) return [];
     const who = primaryArtist(data.by).toLowerCase();
     return libAlbums.filter((a) => a.key !== libDetailKey && primaryArtist(a.artist).toLowerCase() === who).slice(0, 12);
-  }, [isAlbum, data.by, libAlbums, libDetailKey]);
+  }, [data.by, libAlbums, libDetailKey]);
 
-  const fullRows = useFullAlbum(isAlbum && !!bridge && fullAlbum, libDetailKey, data.title, data.by);
+  const fullRows = useFullAlbum(!!bridge && fullAlbum, libDetailKey, data.title, data.by);
   /* The album in Spotify's order: each song paired with your copy when you
      have it. Songs of yours Spotify doesn't list stay, at the end. */
   const merged = useMemo(() => mergeAlbum(fullRows, data.tracks), [fullRows, data.tracks]);
@@ -369,40 +345,25 @@ export default function RecordPage({
   const totalMs = merged
     ? merged.reduce((n, x) => n + (x.lib ? (Number(x.lib.duration) || 0) * 1000 : Number(x.row.durationMs) || 0), 0)
     : data.tracks.reduce((n, t) => n + (Number(t.duration) || 0) * 1000, 0);
-  const year = isAlbum ? yearOf(data.tracks) : null;
-  // What it is, over the title: "Album · 2016", "Playlist".
-  const eyebrow = [isAlbum ? 'Album' : 'Playlist', year].filter(Boolean).join(' · ');
+  const year = yearOf(data.tracks);
+  // What it is, over the title: "Album · 2016".
+  const eyebrow = ['Album', year].filter(Boolean).join(' · ');
   const inLibrary = total && merged && missingCount
     ? (owned === total ? 'All in your library' : owned ? `${owned} of ${total} in your library` : '')
     : '';
   // Nothing in it: no counts to give.
   const meta = !total ? '' : [`${total} ${total === 1 ? 'song' : 'songs'}`, formatTotalMs(totalMs), inLibrary].filter(Boolean).join(' · ');
-  const oneArtist = isAlbum && new Set((merged ? merged.map((x) => (x.lib || streamTrack(x.row)).artist) : data.tracks.map((t) => t.artist)).map((a) => String(a || '').toLowerCase())).size <= 1;
-  const showAlbumCol = !isAlbum;
-  const showPlaysCol = showPlayCounts && isAlbum;
-  const cols = ['44px', 'minmax(160px,2.4fr)', showAlbumCol ? 'minmax(110px,1.3fr)' : null, showPlaysCol ? '60px' : null, '60px', '52px'].filter(Boolean).join(' ');
-  const rowH = isAlbum && oneArtist ? 50 : 58;
+  const oneArtist = new Set((merged ? merged.map((x) => (x.lib || streamTrack(x.row)).artist) : data.tracks.map((t) => t.artist)).map((a) => String(a || '').toLowerCase())).size <= 1;
+  const showPlaysCol = showPlayCounts;
+  const cols = ['44px', 'minmax(160px,2.4fr)', showPlaysCol ? '60px' : null, '60px', '52px'].filter(Boolean).join(' ');
+  const rowH = oneArtist ? 50 : 58;
 
-  const goArtist = isAlbum && data.by && onGoArtist ? () => onGoArtist({ name: primaryArtist(data.by) }) : null;
+  const goArtist = data.by && onGoArtist ? () => onGoArtist({ name: primaryArtist(data.by) }) : null;
   const byLink = data.by
     ? <span className="rp-by">{goArtist ? <button type="button" onClick={goArtist} title={`Go to ${primaryArtist(data.by)}`}>{data.by}</button> : data.by}</span>
     : null;
 
-  const cover = () => (
-    <div className={`rp-cover${!isAlbum && onChangeCover ? ' is-edit sth-plcover' : ''}`}
-      onClick={!isAlbum && onChangeCover ? onChangeCover : undefined}
-      title={!isAlbum && onChangeCover ? 'Change Cover' : undefined}>
-      {mosaic
-        ? <div className="rp-mosaic">{mosaic.map((a) => <img key={a} src={a} alt="" draggable={false} />)}</div>
-        : data.art ? <HiResImg src={data.art} /> : null}
-      {!isAlbum && onChangeCover ? (
-        <div className="sth-plcover-veil">
-          <Icon name="edit" size={24} />
-          <span style={{ fontSize: 11.5, fontWeight: 650, marginTop: 7 }}>Change Cover</span>
-        </div>
-      ) : null}
-    </div>
-  );
+  const cover = () => <div className="rp-cover">{data.art ? <HiResImg src={data.art} /> : null}</div>;
 
   // With the whole album known, Play plays all of it (your copies where you have them).
   const playList = queue || data.tracks;
@@ -425,7 +386,6 @@ export default function RecordPage({
   const saving = bridge ? missingRows.some((r) => bridge.saveState(r) === 'busy') : false;
   const saveMissing = () => { for (const r of toSave) bridge.saveRow(r); };
   const saveLabel = `Save ${missingCount} Missing`;
-  const editAction = isAlbum ? onEditAlbum : onEditPlaylist;
 
   /* The "…" menu, the song menu's look. The same menu opens from the page's
      button and from the bar once it has stuck. */
@@ -436,9 +396,7 @@ export default function RecordPage({
     bridge && toSave.length ? { label: 'Save to Library', icon: MI.save, run: saveMissing } : null,
     'sep',
     goArtist ? { label: 'Go to Artist', icon: MI.artist, run: goArtist } : null,
-    editAction ? { label: isAlbum ? 'Edit Info' : 'Edit Playlist', icon: MI.edit, run: editAction } : null,
-    'sep',
-    !isAlbum && onDeletePlaylist ? { label: 'Delete Playlist', icon: MI.trash, run: onDeletePlaylist, danger: true } : null,
+    onEditAlbum ? { label: 'Edit Info', icon: MI.edit, run: onEditAlbum } : null,
   ].filter(Boolean);
   /* The "…" menu closes on a click anywhere else, or Escape, like every
      other menu. Clicks on "…" itself are left to its own toggle. */
@@ -478,7 +436,7 @@ export default function RecordPage({
     const at = menuAt.top != null ? { x: menuAt.left, y: menuAt.top } : { x: menuAt.left, y: window.innerHeight - menuAt.bottom, above: true };
     return (
       <ObjectMenu at={at} accentRgb={accUI} onClose={() => setMoreOpen(false)}
-        head={{ art: mosaic ? mosaic[0] : data.art, title: data.title, sub: [isAlbum ? 'Album' : 'Playlist', data.by].filter(Boolean).join(' · ') }}
+        head={{ art: data.art, title: data.title, sub: ['Album', data.by].filter(Boolean).join(' · ') }}
         items={menuItems} />
     );
   };
@@ -486,14 +444,8 @@ export default function RecordPage({
   const heart = (t) => (onToggleFavorite ? (
     <RowHeart key={`fav:${t.id}`} track={t} color={accUI} onToggle={onToggleFavorite} />
   ) : null);
-  const removeBtn = (t) => (!isAlbum && onRemoveFromPlaylist ? (
-    <button type="button" className="sth-lrow-more" onClick={() => onRemoveFromPlaylist(libDetailKey, t.id)} title="Remove from Playlist">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
-    </button>
-  ) : null);
-  const titleCell = (t, playing, art) => (
+  const titleCell = (t, playing) => (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
-      {!isAlbum ? (art ? <img className="rp-art" src={art} alt="" decoding="async" draggable={false} /> : <span className="rp-art" />) : null}
       <div style={{ minWidth: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
           <span className="rp-ttl" style={{ fontSize: 15, fontWeight: 650, color: playing ? `rgb(${accUI})` : '#fff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.title}</span>
@@ -524,7 +476,6 @@ export default function RecordPage({
         <div className="rp-cols" style={{ gridTemplateColumns: cols }}>
           <span>#</span>
           <span>Title</span>
-          {showAlbumCol ? <span>Album</span> : null}
           {showPlaysCol ? <span style={{ textAlign: 'right' }}>Plays</span> : null}
           <span style={{ textAlign: 'right' }}><Icon name="clock" size={13} /></span>
           <span />
@@ -538,12 +489,10 @@ export default function RecordPage({
           const missing = !it.lib;
           const playing = missing ? curSid === it.row.spotifyId : currentTrack?.id === t.id;
           const plays = missing ? 0 : playCountFor(t.id);
-          const num = isAlbum ? (it.row?.trackNumber || t.trackNumber || i + 1) : i + 1;
-          const art = it.lib ? coverFor(it.lib) : (it.row.albumArtUrl || null);
+          const num = it.row?.trackNumber || t.trackNumber || i + 1;
           return (
             <div key={it.key}
-              className={`sth-lrow${playing ? ' is-playing' : ''}${missing ? ' is-missing' : ''}${missing ? '' : songDrag.cls(i)}`}
-              {...(missing ? {} : songDrag.props(i, t.id))}
+              className={`sth-lrow${playing ? ' is-playing' : ''}${missing ? ' is-missing' : ''}`}
               style={{ gridTemplateColumns: cols, height: rowH }}
               onDoubleClick={() => playAt(i)}
               /* Every song has the menu; one you don't have yet gets the
@@ -556,11 +505,10 @@ export default function RecordPage({
                 <RowPlayButton playing={playing} isPlaying={isPlaying} title={t.title}
                   onPlay={() => playAt(i)} onTogglePlay={onTogglePlay} />
               </div>
-              {titleCell(t, playing, art)}
-              {showAlbumCol ? <div className="sth-lrow-dim sth-lcol-album">{t.album}</div> : null}
+              {titleCell(t, playing)}
               {showPlaysCol ? <div className="sth-lrow-dim st-num" style={{ textAlign: 'right' }}>{missing ? '' : plays}</div> : null}
               <div className="sth-lrow-dim st-num" style={{ textAlign: 'right' }}>{formatTime(t.duration)}</div>
-              <div style={{ display: 'flex', gap: 2, justifyContent: 'flex-end' }}>{missing ? saveBtn(it.row) : <>{heart(t)}{removeBtn(t)}</>}</div>
+              <div style={{ display: 'flex', gap: 2, justifyContent: 'flex-end' }}>{missing ? saveBtn(it.row) : heart(t)}</div>
             </div>
           );
         }} />
@@ -595,7 +543,7 @@ export default function RecordPage({
     sc.addEventListener('scroll', check, { passive: true });
     return () => sc.removeEventListener('scroll', check);
   }, [data.title]);
-  const thumb = mosaic ? { backgroundImage: `url("${mosaic[0]}")` } : data.art ? { backgroundImage: `url("${data.art}")` } : undefined;
+  const thumb = data.art ? { backgroundImage: `url("${data.art}")` } : undefined;
   const topBar = (
     <div className={`rp-topbar${stuck ? ' is-stuck' : ''}`}>
       <button type="button" className="rp-back" onClick={onBack} title="Back" aria-label="Back"><Icon name="back" size={16} /></button>
@@ -604,9 +552,6 @@ export default function RecordPage({
         <span className="rp-topbar-txt"><b>{data.title}</b><span>{[data.by, meta].filter(Boolean).join(' · ')}</span></span>
       </div>
       <div className="rp-topbar-acts" aria-hidden={!stuck}>
-        {/* A playlist can run to thousands of songs: top and end are a click
-            away, up here where they're always in reach and never over a song. */}
-        {!isAlbum ? <ScrollJump scrollRef={scrollRef} watch={items.length} size={36} /> : null}
         <button type="button" className="rp-topbar-play" onClick={playPause} tabIndex={stuck ? 0 : -1} aria-label={`${showPause ? 'Pause' : 'Play'} ${data.title}`}>
           {showPause ? <PauseIcon size={13} /> : <PlayIcon size={13} />}{showPause ? 'Pause' : 'Play'}
         </button>
@@ -639,8 +584,8 @@ export default function RecordPage({
             <div className="rp-acts">
               <button type="button" className="rp-play" onClick={playPause} aria-label={`${showPause ? 'Pause' : 'Play'} ${data.title}`}>{showPause ? <PauseIcon size={15} /> : <PlayIcon size={15} />}{showPause ? 'Pause' : 'Play'}</button>
               <button type="button" className="rp-ib" title="Shuffle" aria-label="Shuffle" onClick={shuffle}><Icon name="shuffle" /></button>
-              {editAction ? (
-                <button type="button" className="rp-ib" title={isAlbum ? 'Edit Info' : 'Edit Playlist'} aria-label={isAlbum ? 'Edit Info' : 'Edit Playlist'} onClick={editAction}><Icon name="edit" size={17} /></button>
+              {onEditAlbum ? (
+                <button type="button" className="rp-ib" title="Edit Info" aria-label="Edit Info" onClick={onEditAlbum}><Icon name="edit" size={17} /></button>
               ) : null}
               {bridge && (toSave.length || saving) ? (
                 <button type="button" className="rp-ghost" disabled={!toSave.length} onClick={saveMissing}>
@@ -663,7 +608,7 @@ export default function RecordPage({
 
 /** A row's heart, with the favorite animation (HeartBurst.jsx). Its own
  *  component so it can remember the last state and play on the change. */
-function RowHeart({ track: t, color, onToggle }) {
+export function RowHeart({ track: t, color, onToggle }) {
   const burst = useFavBurst(t.id, t.isFavorite);
   return (
     <button type="button" className="sth-lrow-more" onClick={() => onToggle(t.id)}

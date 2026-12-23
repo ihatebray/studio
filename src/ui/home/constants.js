@@ -96,6 +96,8 @@ export const THEME_DEFAULTS = {
   srCooldown: 60,           // seconds each viewer waits between requests; 0 = none
   srBlocked: [],            // songs and artists chat can't request (lib/srBlock.js)
   albumSongs: 'owned',      // album pages: 'owned' (your songs) or 'full' (the whole album, from Spotify)
+  autoSync: true,           // songs added on Spotify to a playlist you imported show up in it (playlistSync.js)
+  releaseSongs: 'below',    // New Releases: a release's songs open 'below' its row or out to the 'side' of its cover
   /* How the now-playing wash reads colour out of the cover, and how far it
      reaches. See coverTheme.js for what each extraction actually does. */
   /* ---- Surfaces -------------------------------------------------------

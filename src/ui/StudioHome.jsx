@@ -18,12 +18,15 @@ import { connectTwitchChat, twitchChannelOf } from '../lib/twitchChat.js';
 import { blockedBy, entryLabel, sameEntry, songEntry } from '../lib/srBlock.js';
 import { CompactVizContext, COMPACT_VIZ_KEY, COMPACT_VIZ_COVER_KEY } from './CompactVisualizer.jsx';
 import { VIZ_IDS } from '../lib/compactVizStyles.js';
-import { SpotifyHome, SpotifyReleases, loadCollection, recordFor } from './MySpotify.jsx';
+import { SpotifyHome, loadCollection, recordFor } from './MySpotify.jsx';
+import { NewReleases } from './home/NewReleases.jsx';
 import NotificationsButton from './Notifications.jsx';
 import DarkModeButton from './home/DarkModeButton.jsx';
 import { useStudioFollows, isStudioFollowed, followArtist, unfollowArtist } from '../lib/studioFollows.js';
 import { notePlayContext } from '../lib/playContext.js';
 import { fullAlbumRows, mergeAlbum } from './home/RecordPage.jsx';
+import EditDetails from './home/EditDetails.jsx';
+import usePlaylistSync from './usePlaylistSync.js';
 import { deriveAccent, applyAccent, accentSourceFromTheme, lastAccentSource, rememberAccentSource, NEUTRAL_ACCENT } from '../lib/accentTokens.js';
 import { api, fmtMs } from '../lib/format.js';
 import { ColourStrip, makeHoverSource } from './home/ColourStrip.jsx';
@@ -39,7 +42,7 @@ import SettingsPage from './home/SettingsPage.jsx';
 import LibraryPage from './home/LibraryPage.jsx';
 import { IMPORT_ICONS, ImportMenuItem } from './home/Library.jsx';
 import ListenAlongPanel, { ListenStrip, LISTEN_STRIP_H } from './ListenAlong.jsx';
-import { useListen, inSession, resolveSong, onListen } from '../lib/listenAlong.js';
+import { LISTEN_ALONG, useListen, inSession, resolveSong, onListen } from '../lib/listenAlong.js';
 
 /** An album name for comparing: case and spacing don't count. */
 const normAlbum = (a) => String(a || '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -89,7 +92,8 @@ export default function StudioHome({
   onRemoveFromPlaylist,  // (playlistId, trackId)
   onReorderPlaylist,     // (playlistId, trackIds) — its songs in a new order
   onSetAlbumCover,       // (albumKey, dataUrl|null) → App: cover override
-  onUpdatePlaylist,      // (id, {coverArt}) → App: playlist fields
+  onUpdatePlaylist,      // (id, { name, description, coverArt }) → App: playlist fields
+  onRefreshPlaylists,    // () → App: read them again (Auto Sync changed some)
   onClearLibrary,        // ({deleteFiles}) → App: wipe the library. Play
                          // history deliberately survives (see libraryDb).
   onClearEverything,     // () → StudioShell: wipe library + listening stats
@@ -352,7 +356,7 @@ export default function StudioHome({
     fit();
   }, []);
   /* Settings → Layout → Home: hidden, it leaves the sidebar, anything that
-     would land on it lands on New Releases, and the countdowns move there. */
+     would land on it lands on New Releases. */
   const homeOn = theme.showHome !== false;
   /* The Settings tour, shown once right after setup. */
   const [settingsTour, setSettingsTour] = useState(() => { try { return localStorage.getItem('studio:settingsTour') === '1'; } catch { return false; } });
@@ -1636,7 +1640,7 @@ export default function StudioHome({
   /* Vertical alignment of the header text against the cover. Persisted and
      switchable in Settings so the three options can be compared on real
      records rather than by rebuilding each time. */
-  const [renamePl, setRenamePl] = useState(null);     // { id, name } | null
+  const [renamePl, setRenamePl] = useState(null);     // the playlist in Edit Details, by id
   /* Deleting a playlist is immediate: the toast's Undo brings it back
      (App's deletePlaylist), so there's nothing to confirm. */
   /* Menus for albums, playlists, artists and releases (built further down,
@@ -2158,7 +2162,7 @@ export default function StudioHome({
       }
       if (seen.length === 4) mosaic = seen;
     }
-    return { kind: 'playlist', title: pl.name, by: 'You', customArt: !!pl.coverArt, art: pl.coverArt || tracks[0] ? (pl.coverArt || coverFor(tracks[0])) : null, mosaic, tracks };
+    return { kind: 'playlist', title: pl.name, description: pl.description || '', by: 'You', customArt: !!pl.coverArt, art: pl.coverArt || tracks[0] ? (pl.coverArt || coverFor(tracks[0])) : null, mosaic, tracks };
   }, [libDetail, libAlbums, playlists, library, coverFor]);
 
   /* Page wash, sampled from the open record's cover. Same sampler the
@@ -2744,12 +2748,20 @@ export default function StudioHome({
       },
     };
   }, [playlists, onPlayTrack, onReorderPlaylist, onRenamePlaylist, onUpdatePlaylist, onRemoveFromPlaylist, onDeletePlaylist, removeFromPlaylistNow, deletePlaylistNow]);
+  /* One of your playlists opens as a page. `focusTrack` is scrolled to and
+     marked. Its popped-out window still shows it in the album view's design. */
   const openLibPlaylist = useCallback((id, focusTrack = null) => {
-    const rec = libPlaylistRecord(id, focusTrack);
-    if (!rec) return;
-    setPaletteRecord(rec);
-    setPaletteOpen(true);
-  }, [libPlaylistRecord]);
+    if (!playlistsRef.current.some((p) => p.id === id)) return;
+    setPaletteOpen(false);
+    pickSection('library');
+    setLibDetail({ kind: 'playlist', key: id, focus: focusTrack?.id || null });
+  }, [pickSection]);
+  /* Auto Sync: songs added to a playlist on Spotify join it here. */
+  const plSync = usePlaylistSync({
+    on: theme.autoSync !== false,
+    openId: section === 'library' && libDetail?.kind === 'playlist' ? libDetail.key : null,
+    pushToast, refresh: onRefreshPlaylists,
+  });
   // The open playlist's songs as they are now.
   const openPlId = paletteOpen ? paletteRecord?.album?.playlistId || null : null;
   const libPlaylistLive = useMemo(() => {
@@ -2874,6 +2886,7 @@ export default function StudioHome({
         currentSid === row.spotifyId || currentTrack.spotifyId === row.spotifyId
         || spotifyPlayable(row).id === currentTrack.id),
       isPlaying: !!isPlaying,
+      togglePlay: () => onTogglePlay?.(),
       onOpenArtist: openArtistAnywhere,
       // Right-click on a Spotify row: the song menu (play, queue, playlists…).
       openMenu: (e, row) => openSongMenu(e, { row }),
@@ -2881,7 +2894,7 @@ export default function StudioHome({
       openItemMenu,
       onConnect: () => { pickSection('settings'); setSetCat('connections'); },
     };
-  }, [libBySpotifyId, ownedTrackFor, dlState, favorites, currentTrack, isPlaying, spotifyPlayable, onPlayTrack, downloadSpotifyRow, openArtistAnywhere, pickSection, openSongMenu, openRecord, openItemMenu]);
+  }, [libBySpotifyId, ownedTrackFor, dlState, favorites, currentTrack, isPlaying, onTogglePlay, spotifyPlayable, onPlayTrack, downloadSpotifyRow, openArtistAnywhere, pickSection, openSongMenu, openRecord, openItemMenu]);
 
   /* ---------- Playlists popped out into their own windows ----------------
      (PlaylistWindow.jsx, playlistWindows.js.) Music keeps playing from
@@ -3350,8 +3363,13 @@ export default function StudioHome({
         at: atOf(e),
         head: { art: plArt(pl), title: pl.name, sub: `Playlist · ${n} ${n === 1 ? 'song' : 'songs'}` },
         items: [
-          ...(tracks.length ? songItems(tracks, pl.name, { exclude: pl.id, from: { kind: 'playlist', lib: true, id: pl.id, name: pl.name } }) : []),
-          onRenamePlaylist || onUpdatePlaylist ? { label: 'Edit Playlist', icon: MI.edit, run: () => setRenamePl({ id: pl.id, name: pl.name }) } : null,
+          // Its own page has Play and Shuffle right there.
+          ...(tracks.length ? songItems(tracks, pl.name, { exclude: pl.id, from: { kind: 'playlist', lib: true, id: pl.id, name: pl.name } }).slice(e.page ? 3 : 0) : []),
+          onUpdatePlaylist ? { label: 'Edit Details', icon: MI.edit, run: () => setRenamePl({ id: pl.id }) } : null,
+          window.electronAPI?.playlistSyncRun ? { label: plSync.busy === pl.id ? 'Syncing…' : 'Sync Now', icon: MI.sync, run: () => { if (!plSync.busy) plSync.syncNow(pl.id); } } : null,
+          pl.spotifyId && pl.spotifyId !== 'liked' ? { label: 'Copy Spotify Link', icon: MI.link, run: () => copyItemLink('playlist', pl.spotifyId) } : null,
+          window.electronAPI?.plwinOpen ? { label: 'Open in New Window', icon: MI.window, run: () => popOutRecord(libPlaylistRecord(pl.id)?.album) } : null,
+          'sep',
           onDeletePlaylist ? { label: 'Delete Playlist', icon: MI.trash, danger: true, run: () => deletePlaylistNow(pl.id) } : null,
         ],
       });
@@ -3745,7 +3763,7 @@ export default function StudioHome({
               Home and New Releases, from the signed-in Spotify account
               (MySpotify.jsx). Each page scrolls itself. */}
           {sec === 'sp-home' ? <SpotifyHome bridge={mySpotifyBridge} /> : null}
-          {sec === 'sp-releases' ? <SpotifyReleases bridge={mySpotifyBridge} countdowns={!homeOn} /> : null}
+          {sec === 'sp-releases' ? <NewReleases bridge={mySpotifyBridge} songs={theme.releaseSongs} /> : null}
           {/* An album or playlist opened from a Spotify link, over any page. */}
 
           {/* ================= LIBRARY =================
@@ -3804,7 +3822,6 @@ export default function StudioHome({
               onImportFiles={onImportFiles}
               onImportFolder={onImportFolder}
               onPlayTrack={onPlayTrack}
-              onRemoveFromPlaylist={onRemoveFromPlaylist ? removeFromPlaylistNow : null}
               onMovePlaylistSong={moveInOpenPlaylist}
               onToggleFavorite={onToggleFavorite}
               onTogglePlay={onTogglePlay}
@@ -3826,13 +3843,16 @@ export default function StudioHome({
               playEvents={playEvents}
               playFromLibRows={playFromLibRows}
               setAlbumEditScope={setAlbumEditScope}
-              deletePlaylist={deletePlaylistNow}
               setDetailFilter={setDetailFilter}
               setDetailMore={setDetailMore}
               setLibDetail={setLibDetail}
               setLibFilter={setLibFilter}
               setLibScrollTop={setLibScrollTop}
-              setRenamePl={setRenamePl}
+              openPlaylistMenu={openPlaylistMenu}
+              freshSongs={plSync.fresh}
+              onSeenFresh={plSync.seen}
+              shuffleOn={shuffleOn}
+              onToggleShuffle={onToggleShuffle}
               setSetCat={setSetCat}
               showDateAdded={showDateAdded}
               showPlayCounts={showPlayCounts}
@@ -4513,7 +4533,7 @@ export default function StudioHome({
             openPlaylistPicker(t, { x: r.right - 288, y: r.top - 10, above: true });
           } : null}
           onMore={openBarMenu}
-          onListenAlong={openListen}
+          onListenAlong={LISTEN_ALONG ? openListen : null}
           listenCount={inSession() ? (listen.session?.members?.length || 0) : 0}
           from={theme.npSource !== false ? npFromShown : null}
           /* A playlist (Liked Songs and mixes are playlists too) always has
@@ -4713,55 +4733,17 @@ export default function StudioHome({
       })() : null}
 
       {/* Edit profile — name and avatar. Local only; nothing is uploaded. */}
-      {/* Edit playlist — name AND cover in one dialog. They were two separate
-          entry points ("Rename" plus a cover icon) for what is really one
-          "edit this playlist" intent. */}
-      {renamePl ? (() => {
+      {/* A playlist's cover, name and description, in one dialog. */}
+      {renamePl && playlists.some((x) => x.id === renamePl.id) ? (() => {
         const pl = playlists.find((x) => x.id === renamePl.id);
-        const art = renamePl.coverArt !== undefined ? renamePl.coverArt : (pl?.coverArt || null);
-        const save = async () => {
-          const name = renamePl.name.trim();
-          if (name && name !== pl?.name) await onRenamePlaylist?.(renamePl.id, name);
-          if (renamePl.coverArt !== undefined) await onUpdatePlaylist?.(renamePl.id, { coverArt: renamePl.coverArt });
-          setRenamePl(null);
-        };
-        return (
-          <Dialog title="Edit Playlist" onClose={() => setRenamePl(null)}
-            start={art ? <button type="button" className="st-dlg-btn is-secondary" onClick={() => setRenamePl((r) => ({ ...r, coverArt: null }))}>Remove Cover</button> : null}
-            actions={[
-              { label: 'Cancel', onClick: () => setRenamePl(null) },
-              { label: 'Save', kind: 'primary', disabled: !renamePl.name.trim(), onClick: save },
-            ]}>
-            <div style={{ display: 'flex', gap: 14, paddingTop: 2 }}>
-              <label className="sth-plcover" style={{
-                position: 'relative', width: 104, height: 104, borderRadius: 9, flexShrink: 0, overflow: 'hidden', cursor: 'pointer',
-                background: art ? `url("${art}") center/cover` : 'rgba(var(--st-fg-rgb), 0.07)',
-                border: art ? 'none' : '1px dashed rgba(var(--st-fg-rgb), 0.2)',
-              }}>
-                <div className="sth-plcover-veil" style={{ opacity: art ? undefined : 1, background: art ? undefined : 'transparent' }}>
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="3" y="4" width="18" height="16" rx="3" /><circle cx="8.5" cy="9.5" r="1.5" /><path d="M21 16l-5-5-8 8" />
-                  </svg>
-                  <span style={{ fontSize: 10.5, fontWeight: 650, marginTop: 6 }}>{art ? 'Replace' : 'Add Cover'}</span>
-                </div>
-                <input type="file" accept="image/*" style={{ display: 'none' }}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (!f) return;
-                    const rd = new FileReader();
-                    rd.onload = () => setRenamePl((r) => ({ ...r, coverArt: String(rd.result) }));
-                    rd.readAsDataURL(f);
-                  }} />
-              </label>
-              <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-                <div className="st-eyebrow" style={{ marginBottom: 6 }}>Name</div>
-                <input className="st-dlg-input" autoFocus value={renamePl.name}
-                  onChange={(e) => setRenamePl((r) => ({ ...r, name: e.target.value }))}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && renamePl.name.trim()) save(); }} />
-              </div>
-            </div>
-          </Dialog>
-        );
+        const inside = [];
+        for (const tid of pl.trackIds || []) {
+          const t = libById.get(tid);
+          const a = t && coverFor(t);
+          if (a && !inside.includes(a)) inside.push(a);
+          if (inside.length === 4) break;
+        }
+        return <EditDetails key={pl.id} playlist={pl} covers={inside} onSave={(f) => onUpdatePlaylist(pl.id, f)} onClose={() => setRenamePl(null)} />;
       })() : null}
 
       {/* New playlist. A dialog rather than an inline row: the name is the

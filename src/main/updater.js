@@ -24,7 +24,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { app, autoUpdater, BrowserWindow, ipcMain, net, shell } from 'electron';
+import { app, autoUpdater, BrowserWindow, ipcMain, net, session, shell } from 'electron';
 
 const REPO = 'ihatebray/studio';
 const FIRST_CHECK_MS = 20 * 1000;
@@ -135,8 +135,13 @@ export function initUpdater() {
   ipcMain.handle('update:check', () => check());
   ipcMain.handle('update:install', () => {
     if (status.state === 'ready') {
-      // Squirrel swaps the files and starts the new version.
-      setImmediate(() => autoUpdater.quitAndInstall());
+      /* Squirrel swaps the files and starts the new version. Everything is
+         written to disk first and given a moment to finish: the installer
+         closing Studio mid-write left the window's storage damaged, and
+         the next start wiped it (setup again, settings gone). */
+      for (const w of BrowserWindow.getAllWindows()) { try { w.webContents.send('settings:saveNow'); } catch { /* closing */ } }
+      try { session.defaultSession?.flushStorageData(); } catch { /* ignore */ }
+      setTimeout(() => autoUpdater.quitAndInstall(), 800);
       return { ok: true };
     }
     if (status.state === 'available' && status.url) {

@@ -24,7 +24,11 @@ const api = () => (typeof window !== 'undefined' ? window.electronAPI : null);
 function relayUrl() {
   try { return (localStorage.getItem('studio:relayUrl') || LISTEN_RELAY_URL || '').replace(/\/+$/, ''); } catch { return LISTEN_RELAY_URL; }
 }
-export function listenAvailable() { return !!relayUrl(); }
+/* Listen Along is off while it gets a new design: no button in the bar, no
+   joining from a friend's card, and nothing here starts a session. Turn it
+   back on with this one switch. */
+export const LISTEN_ALONG = false;
+export function listenAvailable() { return LISTEN_ALONG && !!relayUrl(); }
 
 function myId() {
   try {

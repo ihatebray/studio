@@ -1359,7 +1359,15 @@ export default function App() {
       }
       handleNextRef.current?.();
     };
-    const onPlaying = () => { skips = 0; };
+    const onPlaying = () => {
+      skips = 0;
+      /* Studio's own player is playing Spotify songs, so an earlier refusal
+         (another account, or a bad day at Spotify) is over: Settings stops
+         saying so. Soloist playing doesn't count. */
+      Promise.resolve(window.electronAPI?.soloistState?.()).then((st) => {
+        if (!st?.active) { try { localStorage.removeItem('studio:spotifyRefusedAt'); } catch { /* ignore */ } }
+      }).catch(() => {});
+    };
     sp.addEventListener('error', onError);
     sp.addEventListener('playing', onPlaying);
     return () => {
@@ -1367,6 +1375,21 @@ export default function App() {
       sp.removeEventListener('playing', onPlaying);
     };
   }, [pushToast]);
+
+  /* A different Spotify sign-in: a refusal on the last account says nothing
+     about this one. */
+  useEffect(() => {
+    const api = window.electronAPI;
+    let user = null;
+    api?.spotifyPartnerState?.().then((st) => { if (user === null) user = st?.connected ? (st.userId || '') : ''; }).catch(() => {});
+    return api?.onSpotifyPartnerChanged?.((st) => {
+      if (st?.error) return; // a sign-in that didn't go through changes nothing
+      const now = st?.connected ? (st.userId || '') : '';
+      if (user !== null && now === user) return; // the same account (its profile filling in, say)
+      user = now;
+      try { localStorage.removeItem('studio:spotifyRefusedAt'); } catch { /* ignore */ }
+    });
+  }, []);
 
   /* Switching between Soloist and Studio's own player (Settings, Playback,
      or finishing Soloist's setup): the song playing moves across, at the
@@ -3002,7 +3025,10 @@ export default function App() {
           label: 'Undo',
           onClick: async () => {
             try {
-              const created = await api.createPlaylist({ name: snapshot.name, coverArt: snapshot.coverArt });
+              const created = await api.createPlaylist({
+                name: snapshot.name, coverArt: snapshot.coverArt, description: snapshot.description,
+                spotifyId: snapshot.spotifyId, sync: r.sync || null,
+              });
               const newId = created?.id || created?.playlist?.id;
               if (newId && trackIds.length && api.addTracksToPlaylist) {
                 await api.addTracksToPlaylist(newId, trackIds);
@@ -3091,6 +3117,7 @@ export default function App() {
         onAddTracksToPlaylist={addTracksToPlaylist}
         onRenamePlaylist={renamePlaylist}
         onUpdatePlaylist={updatePlaylist}
+        onRefreshPlaylists={refreshPlaylists}
         onRemoveFromPlaylist={removeTrackFromPlaylist}
         onReorderPlaylist={reorderPlaylistTracks}
         onImportFiles={importFiles}

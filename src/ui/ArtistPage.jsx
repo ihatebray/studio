@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import { sampleImageTheme, isFallbackTheme, recordWashSource, pageWash, readableAccent } from '../lib/coverTheme.js';
 import { PauseIcon, PlayIcon } from './sharedUI.jsx';
+import { ShufflePath } from './TransportIcons.jsx';
 import { MI, ObjectMenu, PlayingBars } from './home/common.jsx';
 import { useToast } from './Toasts.jsx';
 import { formatTotalMs } from '../lib/mediaUtils.js';
@@ -753,7 +754,7 @@ function ReleaseInline({ release, notch, accent, mark = accent, bridge, artistNa
             </button>
             <button type="button" className="apx-rel-ib" disabled={!outRows.length} title="Shuffle" aria-label={`Shuffle ${release.name}`}
               onClick={() => bridge.playRows(outRows, 0, { shuffle: true, context })}>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5" /></svg>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><ShufflePath /></svg>
             </button>
             {bridge.openItemMenu ? (
               <button type="button" className="apx-rel-ib apx-rel-more" title="More" aria-label={`More options for ${release.name}`} onClick={openMenu}>
@@ -1677,7 +1678,7 @@ export default function ArtistPage({
   const avatarSrc = spData?.avatar || profile?.image || artist?.art || heroSrc;
   const playOrPause = () => (playingHere && onTogglePlay ? onTogglePlay() : playQueue(false));
   const shuffleGlyph = (n) => (
-    <svg width={n} height={n} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" /></svg>
+    <svg width={n} height={n} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><ShufflePath /></svg>
   );
   const followBtn = onToggleFollow ? (
     <button type="button" className={`apx-bar-follow${following ? ' is-on' : ''}${stuck ? ' is-sm' : ''}`} onClick={() => onToggleFollow(name)}>

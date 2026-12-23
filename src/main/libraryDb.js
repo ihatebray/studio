@@ -207,6 +207,21 @@ function initSchema() {
   db.run('CREATE INDEX IF NOT EXISTS idx_play_events_track ON play_events(track_id, at);');
 }
 
+/* A playlist's description, the Spotify playlist it came from ('liked' for
+   Liked Songs), and what Auto Sync remembers about it (playlistSync.js). */
+function migratePlaylistColumns() {
+  try {
+    const r = db.exec('PRAGMA table_info(playlists);');
+    if (!r[0]?.values?.length) return;
+    const cols = r[0].values.map((row) => row[1]);
+    for (const c of ['description', 'spotify_id', 'sync_json']) {
+      if (!cols.includes(c)) db.run(`ALTER TABLE playlists ADD COLUMN ${c} TEXT;`);
+    }
+  } catch (e) {
+    console.error('migratePlaylistColumns', e);
+  }
+}
+
 /** Existing DBs created before cover_art_url — add column without losing data. */
 /**
  * Give play_events an identity that SURVIVES the track being deleted.
@@ -865,6 +880,7 @@ export async function ensureLibraryOpen() {
       migrateArtistReleasesCacheTable();
       migratePlayEventsIdentity();
       migrateLyricsSource();
+      migratePlaylistColumns();
       migrateInlineCoversToDisk();
       migrateFromLegacyJsonIfNeeded();
       /* Deliberately NOT awaited. This one touches the network, and the
@@ -2115,7 +2131,7 @@ export async function loadAllPlaylists() {
   await ensureLibraryOpen();
   if (!db) return [];
   const res = db.exec(
-    `SELECT p.id, p.name, p.cover_art_url, p.sort_index, p.created_at, p.updated_at,
+    `SELECT p.id, p.name, p.cover_art_url, p.description, p.spotify_id, p.sort_index, p.created_at, p.updated_at,
             COUNT(pt.track_id) AS track_count
      FROM playlists p
      LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
@@ -2131,6 +2147,8 @@ export async function loadAllPlaylists() {
       id: obj.id,
       name: obj.name,
       coverArt: obj.cover_art_url || null,
+      description: obj.description || '',
+      spotifyId: obj.spotify_id || null,
       sortIndex: obj.sort_index != null ? Number(obj.sort_index) : 0,
       createdAt: obj.created_at,
       updatedAt: obj.updated_at,
@@ -2163,6 +2181,31 @@ export async function loadPlaylistTrackIds(playlistId) {
   return ids;
 }
 
+const cleanDescription = (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 300) : null);
+const cleanSpotifyId = (v) => (/^(liked|[A-Za-z0-9]{16,40})$/.test(String(v || '')) ? String(v) : null);
+
+/** Every playlist with what Auto Sync knows about it. */
+export async function loadPlaylistSync() {
+  await ensureLibraryOpen();
+  if (!db) return [];
+  const res = db.exec('SELECT id, name, created_at, spotify_id, sync_json FROM playlists ORDER BY sort_index ASC, created_at ASC;');
+  return (res?.[0]?.values || []).map(([id, name, createdAt, spotifyId, json]) => {
+    let sync = null;
+    try { sync = json ? JSON.parse(json) : null; } catch { /* start over */ }
+    return { id, name, createdAt: Number(createdAt) || 0, spotifyId: spotifyId || null, sync };
+  });
+}
+
+/** What Auto Sync remembers about one playlist, and the one it's linked to. */
+export async function savePlaylistSync(id, { spotifyId, sync } = {}) {
+  await ensureLibraryOpen();
+  if (!db || !id) return { ok: false };
+  if (spotifyId !== undefined) db.run('UPDATE playlists SET spotify_id = ? WHERE id = ?;', [cleanSpotifyId(spotifyId), id]);
+  if (sync !== undefined) db.run('UPDATE playlists SET sync_json = ? WHERE id = ?;', [sync ? JSON.stringify(sync) : null, id]);
+  persistSoon();
+  return { ok: true };
+}
+
 /** Create a new playlist. Returns { ok, id }. */
 export async function createPlaylist(fields) {
   await ensureLibraryOpen();
@@ -2181,8 +2224,9 @@ export async function createPlaylist(fields) {
 
   try {
     db.run(
-      'INSERT INTO playlists (id, name, cover_art_url, sort_index) VALUES (?, ?, ?, ?);',
-      [id, name, coverArt, nextSort],
+      'INSERT INTO playlists (id, name, cover_art_url, sort_index, description, spotify_id, sync_json) VALUES (?, ?, ?, ?, ?, ?, ?);',
+      [id, name, coverArt, nextSort, cleanDescription(fields?.description), cleanSpotifyId(fields?.spotifyId),
+        typeof fields?.sync === 'string' ? fields.sync : null],
     );
     persistSoon();
     return { ok: true, id };
@@ -2214,6 +2258,10 @@ export async function updatePlaylist(id, fields) {
       : normalizePlaylistCover(fields.coverArt);
     sets.push('cover_art_url = ?');
     args.push(cover);
+  }
+  if ('description' in fields) {
+    sets.push('description = ?');
+    args.push(cleanDescription(fields.description));
   }
 
   if (sets.length === 0) return { ok: true, updated: 0 };
@@ -2314,11 +2362,13 @@ export async function deletePlaylist(id) {
   if (!db) return { ok: false, error: 'DB not open' };
   if (typeof id !== 'string' || !id.trim()) return { ok: false, error: 'Invalid id' };
   try {
+    // Handed back so Undo can bring the playlist's sync history back with it.
+    const was = db.exec('SELECT sync_json FROM playlists WHERE id = ?;', [id])?.[0]?.values?.[0]?.[0] || null;
     // FK ON DELETE CASCADE isn't enforced without PRAGMA foreign_keys=ON — do it manually
     db.run('DELETE FROM playlist_tracks WHERE playlist_id = ?;', [id]);
     db.run('DELETE FROM playlists WHERE id = ?;', [id]);
     persistSoon();
-    return { ok: true };
+    return { ok: true, sync: was };
   } catch (e) {
     console.error('deletePlaylist failed', e);
     return { ok: false, error: String(e?.message || e) };

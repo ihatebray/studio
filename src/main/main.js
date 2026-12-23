@@ -38,7 +38,7 @@ if (require('electron-squirrel-startup')) {
 import path from 'path';
 import fs from 'fs';
 import { registerPlaylistWindows } from './playlistWindows.js';
-import { ensureLibraryOpen, loadAllTracks, loadAlbumCovers, setAlbumCover, loadArtistHeaders, setArtistHeader, clearArtistHeader, loadArtistImageCache, setArtistImageCache, loadCoverColours, setCoverColour, setAlbumCoversBulk, upsertTracks, removeTracksByIds, clearAllLibraryData, updateTrackMetadata, updateAlbumMetadata, loadAllPlaylists, loadPlaylistTrackIds, createPlaylist, updatePlaylist, deletePlaylist, renamePlaylist, removeTrackFromPlaylist, reorderPlaylistTracks, addTracksToPlaylist, removeTracksFromPlaylist, closeLibraryDb, isPlaybackPathAllowed, loadCachedLyrics, saveCachedLyrics, deleteCachedLyrics, setTrackFavorite, recordTrackPlay, loadPlayEvents, getStatsHealth, getLibraryOverview, clearAllStats, loadFollowedArtistOverrides, addFollowedArtist, excludeFollowedArtist, clearFollowedArtistOverride, setItunesArtistIdForArtist, loadCachedReleases, upsertArtistReleases } from './libraryDb.js';
+import { ensureLibraryOpen, loadAllTracks, loadAlbumCovers, setAlbumCover, loadArtistHeaders, setArtistHeader, clearArtistHeader, loadArtistImageCache, setArtistImageCache, loadCoverColours, setCoverColour, setAlbumCoversBulk, upsertTracks, removeTracksByIds, clearAllLibraryData, updateTrackMetadata, updateAlbumMetadata, loadAllPlaylists, loadPlaylistSync, savePlaylistSync, loadPlaylistTrackIds, createPlaylist, updatePlaylist, deletePlaylist, renamePlaylist, removeTrackFromPlaylist, reorderPlaylistTracks, addTracksToPlaylist, removeTracksFromPlaylist, closeLibraryDb, isPlaybackPathAllowed, loadCachedLyrics, saveCachedLyrics, deleteCachedLyrics, setTrackFavorite, recordTrackPlay, loadPlayEvents, getStatsHealth, getLibraryOverview, clearAllStats, loadFollowedArtistOverrides, addFollowedArtist, excludeFollowedArtist, clearFollowedArtistOverride, setItunesArtistIdForArtist, loadCachedReleases, upsertArtistReleases } from './libraryDb.js';
 import { analyzeSamples, themeFromAnalysis } from '../lib/coverTheme.js';
 import { analyseCover } from '../lib/coverColour.js';
 import { spotifyCredentialsConfigured, saveSpotifyCredentials, spotifySearchTracks, spotifySearchAlbums, spotifyGetAlbumTracks, spotifyGetTrack, spotifyGetArtist, getSpotifyAccessToken, buildAuthorizeUrl, generatePkcePair, generateOAuthState, exchangeAuthCode, loadUserToken, clearUserToken, hasUserToken, getValidUserToken, SPOTIFY_OAUTH_PORT, spotifyArtistByName, spotifySearchArtists, spotifyArtistTopTracks, spotifyArtistAlbums } from './spotifyClient.js';
@@ -70,7 +70,8 @@ import * as discordPresence from './discordPresence.js';
 import { fetchGeniusCredits } from './geniusCredits.js';
 import { registerSoloistIpc } from './soloist.js';
 import { registerSpotifyPlayerIpc, prepareForReload, helperSearch, helperAlbum, helperArtist, helperDiscography, helperPathfinder, helperLyrics, helperIsCurrent } from './spotifyPlayer.js';
-import { registerSpotifyFeedIpc } from './spotifyFeed.js';
+import { likedTracks, playlistTracks, registerSpotifyFeedIpc } from './spotifyFeed.js';
+import { LIKED, createPlaylistSync } from './playlistSync.js';
 import { registerSpotifyLinkIpc } from './spotifyLinks.js';
 import { registerFollowsIpc } from './follows.js';
 import { registerCountdownsIpc, releaseMomentFor, onCountdownRelease } from './countdowns.js';
@@ -81,10 +82,11 @@ import { registerLoudnessIpc } from './loudness.js';
 import { playablePath } from './convertAudio.js';
 import { notice } from './notices.js';
 import { initUpdater } from './updater.js';
-import { saveSpotifyTrack, saveSpotifyRows, isStreamedPath, repairStreamedRows, retryPlaceholderRows, refetchMetadata } from './spotifyLibrary.js';
+import { SPOTIFY_PATH_PREFIX, saveSpotifyTrack, saveSpotifyRows, isStreamedPath, repairStreamedRows, retryPlaceholderRows, refetchMetadata } from './spotifyLibrary.js';
 import {
   registerSpotifyPartnerIpc, partnerState, albumTracks as partnerAlbumTracks, searchCatalogue as partnerSearch,
   searchFast as partnerSearchFast, artistTopTracksFast, artistAlbumsFast, artistInfoFast, setDiscographySource, setPathfinderSource,
+  libraryItems, playlistStamp, playlistDates,
 } from './spotifyPartner.js';
 import { BoundedMap } from '../lib/boundedMap.js';
 
@@ -629,6 +631,26 @@ app.on('second-instance', () => {
 function flushStorage() {
   try { session.defaultSession?.flushStorageData(); } catch { /* ignore */ }
 }
+
+/* A copy of the window's settings (everything under studio:) in a plain
+   file beside it. The window's own storage can come back empty after an
+   update: the installer closing Studio while that storage was being written
+   leaves it damaged, and Chromium wipes it on the next start, which showed
+   setup again and lost every setting. The preload restores from this copy
+   when that happens, before the page reads anything (see preload.js). */
+const settingsBackupFile = () => path.join(app.getPath('userData'), 'settings-backup.json');
+ipcMain.on('settings:loadBackup', (e) => {
+  try { e.returnValue = JSON.parse(fs.readFileSync(settingsBackupFile(), 'utf8')); } catch { e.returnValue = null; }
+});
+ipcMain.on('settings:saveBackup', (_e, text) => {
+  if (typeof text !== 'string' || text.length > 16 * 1024 * 1024) return;
+  try { JSON.parse(text); } catch { return; }
+  const file = settingsBackupFile();
+  try {
+    fs.writeFileSync(`${file}.tmp`, text);
+    fs.renameSync(`${file}.tmp`, file);
+  } catch (err) { console.warn('[settings] couldn’t save the backup:', String(err?.message || err)); }
+});
 
 app.whenReady().then(async () => {
   if (!isFirstInstance) return;
@@ -2299,6 +2321,48 @@ ipcMain.handle('playlists:addTracks', async (event, { playlistId, trackIds }) =>
     console.error('[playlists:addTracks] threw:', e);
     return { ok: false, error: String(e?.message || e) };
   }
+});
+
+/* Auto Sync (playlistSync.js): songs added to an imported playlist on
+   Spotify join it here. The renderer says when; the work is done here. */
+const playlistSync = createPlaylistSync({
+  signedIn: () => !!partnerState().connected,
+  playlists: loadPlaylistSync,
+  trackIds: loadPlaylistTrackIds,
+  library: loadAllTracks,
+  sidOf: (t) => (isStreamedPath(t?.filePath) ? t.filePath.slice(SPOTIFY_PATH_PREFIX.length) : null),
+  readSongs: (id) => (id === LIKED ? likedTracks(true) : playlistTracks(id, true)),
+  stamp: playlistStamp,
+  addedDates: playlistDates,
+  myPlaylists: async () => ((await libraryItems()).items || []).filter((i) => i.kind === 'playlist' || i.kind === 'liked'),
+  saveSongs: saveSpotifyRows,
+  addToPlaylist: addTracksToPlaylist,
+  saveState: savePlaylistSync,
+  takeOut: removeTracksFromPlaylist,
+  forgetSongs: removeTracksByIds,
+});
+const libraryChanged = (reason, count) => {
+  for (const w of BrowserWindow.getAllWindows()) {
+    try { w.webContents.send('library:changed', { reason, count }); } catch { /* closing */ }
+  }
+};
+ipcMain.handle('playlistSync:run', async (_e, opts) => {
+  try {
+    const r = await playlistSync.run({ ids: Array.isArray(opts?.ids) ? opts.ids.map(String) : null, force: !!opts?.force });
+    const saved = (r.results || []).reduce((n, x) => n + x.saved.length, 0);
+    if (saved) libraryChanged('save', saved);
+    return r;
+  } catch (e) { return { ok: false, error: String(e?.message || e), results: [] }; }
+});
+ipcMain.handle('playlistSync:seed', async (_e, { id, songs } = {}) => {
+  try { return await playlistSync.seed(String(id || ''), (songs || []).map(String)); } catch (e) { return { ok: false, error: String(e?.message || e) }; }
+});
+ipcMain.handle('playlistSync:undo', async (_e, results) => {
+  try {
+    const r = await playlistSync.undo(Array.isArray(results) ? results : []);
+    if (r.gone) libraryChanged('remove', r.gone);
+    return r;
+  } catch (e) { return { ok: false, error: String(e?.message || e) }; }
 });
 
 ipcMain.handle('playlists:removeTracks', async (event, { playlistId, trackIds }) => {

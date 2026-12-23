@@ -6,6 +6,7 @@ import ArtistPage from '../ArtistPage.jsx';
 import { PlayIcon } from '../sharedUI.jsx';
 import { LibHeader, LibRow } from './Library.jsx';
 import RecordPage from './RecordPage.jsx';
+import PlaylistPage from './PlaylistPage.jsx';
 import { EmptyState, MI } from './common.jsx';
 import { coverLayers } from '../../lib/coverUrl.js';
 import { DARK } from './constants.js';
@@ -61,7 +62,6 @@ export default function LibraryPage({
   onImportFiles,
   onImportFolder,
   onPlayTrack,
-  onRemoveFromPlaylist,
   onMovePlaylistSong,    // (trackId, toIndex) on a playlist's page, or null
   onToggleFavorite,
   onTogglePlay,
@@ -83,13 +83,16 @@ export default function LibraryPage({
   playEvents,
   playFromLibRows,
   setAlbumEditScope,
-  deletePlaylist,
   setDetailFilter,
   setDetailMore,
   setLibDetail,
+  openPlaylistMenu,
+  freshSongs,
+  onSeenFresh,
+  shuffleOn,
+  onToggleShuffle,
   setLibFilter,
   setLibScrollTop,
-  setRenamePl,
   setSetCat,
   showDateAdded,
   showPlayCounts,
@@ -277,8 +280,35 @@ export default function LibraryPage({
           onGetTrack={downloadSpotifyRow}
           ownedTrackFor={ownedTrackFor}
         />
+      ) : detailData?.kind === 'playlist' ? (
+        /* ---- Playlist page ---- One of yours. Its colour is in the strip of
+           covers on top, so the page is the app's dark, or your Fixed color. */
+        <PlaylistPage
+          key={libDetail.key}
+          id={libDetail.key}
+          data={detailData}
+          page={theme.detailMode === 'fixed' ? (theme.detailColor || DARK.page) : DARK.page}
+          immerse={recordImmerse}
+          accUI={readableAccent(accent)}
+          fresh={freshSongs?.[libDetail.key] ? new Set(freshSongs[libDetail.key]) : null}
+          onSeen={onSeenFresh}
+          focusId={libDetail.focus || null}
+          currentTrack={currentTrack}
+          isPlaying={isPlaying}
+          onPlayTrack={onPlayTrack}
+          onTogglePlay={onTogglePlay}
+          shuffleOn={shuffleOn}
+          onToggleShuffle={onToggleShuffle}
+          playFrom={{ kind: 'playlist', lib: true, id: libDetail.key, name: detailData.title }}
+          coverFor={coverFor}
+          onToggleFavorite={onToggleFavorite}
+          onMoveSong={onMovePlaylistSong}
+          openRowMenu={openRowMenu}
+          openMenu={(at) => openPlaylistMenu({ at, page: true }, libDetail.key)}
+          onBack={compactMode ? () => setLibDetail(null) : null}
+        />
       ) : detailData ? (
-        /* ---- Album / playlist page ----
+        /* ---- Album page ----
            FULL-BLEED: the library rail hides while this is open, so
            the page owns the whole content wrapper. It used to be a
            third column beside the rail, which squeezed the tracklist
@@ -317,11 +347,8 @@ export default function LibraryPage({
              wash came from the new one left the lower half of every
              page painted in the wrong colour. */
           const deep = darkPage ? DARK.page : fixedPage ? (theme.detailColor || '70, 84, 190') : dt ? recordDeep(dt) : '10, 10, 14';
-          const isPl = detailData.kind === 'playlist';
           // Where its songs play from, for the bar's link back here.
-          const playFrom = isPl
-            ? { kind: 'playlist', lib: true, id: libDetail.key, name: detailData.title }
-            : { kind: 'album', lib: true, key: libDetail.key, name: detailData.title };
+          const playFrom = { kind: 'album', lib: true, key: libDetail.key, name: detailData.title };
           /* The color that marks the playing song is your accent, as it is
              everywhere else: white when Accent is White, the playing song's
              color when it follows the artwork, your pick when Fixed. The
@@ -346,8 +373,6 @@ export default function LibraryPage({
               playFrom={playFrom}
               onTogglePlay={onTogglePlay}
               onToggleFavorite={onToggleFavorite}
-              onRemoveFromPlaylist={onRemoveFromPlaylist}
-              onMovePlaylistSong={onMovePlaylistSong}
               canManage={canManage}
               openRowMenu={openRowMenu}
               coverFor={coverFor}
@@ -357,8 +382,7 @@ export default function LibraryPage({
               onOpenAlbum={(key) => openLibAlbum(key)}
               onGoArtist={openArtistAnywhere}
               onBack={() => setLibDetail(null)}
-              onChangeCover={isPl ? () => setRenamePl({ id: libDetail.key, name: detailData.title }) : null}
-              onEditAlbum={!isPl && onUpdateAlbumMetadata ? () => setAlbumEditScope({
+              onEditAlbum={onUpdateAlbumMetadata ? () => setAlbumEditScope({
                 key: libDetail.key,
                 album: detailData.title,
                 artist: detailData.by,
@@ -367,8 +391,6 @@ export default function LibraryPage({
                 trackIds: detailData.tracks.map((t) => t.id),
                 discNumber: null,
               }) : null}
-              onEditPlaylist={isPl ? () => setRenamePl({ id: libDetail.key, name: detailData.title }) : null}
-              onDeletePlaylist={isPl ? () => deletePlaylist(libDetail.key) : null}
               moreOpen={detailMore}
               setMoreOpen={setDetailMore}
               bridge={mySpotifyBridge}

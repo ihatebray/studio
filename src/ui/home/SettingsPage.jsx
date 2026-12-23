@@ -305,7 +305,7 @@ export default function SettingsPage({
 
         {!q && cat === 'library' ? (
           <>
-            <Group foot="Auto-Follow follows an artist once you have more than 5 of their songs. With Home hidden, Studio opens on New Releases and countdowns move there.">
+            <Group foot="Auto-Follow follows an artist once you have more than 5 of their songs. With Home hidden, Studio opens on New Releases.">
               <Row k="follow" label="Auto-Follow Artists">
                 <SetToggle label="Auto-Follow Artists" on={theme.autoFollow !== false} onToggle={() => setThemeKey('autoFollow', theme.autoFollow === false)} />
               </Row>
@@ -314,6 +314,14 @@ export default function SettingsPage({
               </Row>
               <Row k="album" label="Album Songs">
                 <SetSeg label="Album Songs" value={theme.albumSongs === 'full' ? 'full' : 'owned'} onPick={(v) => setThemeKey('albumSongs', v)} options={[['owned', 'Songs You Own'], ['full', 'Whole Album']]} />
+              </Row>
+              <Row k="newrel" label="New Release Songs">
+                <SetSeg label="New Release Songs" value={theme.releaseSongs === 'side' ? 'side' : 'below'} onPick={(v) => setThemeKey('releaseSongs', v)} options={[['below', 'Open Below'], ['side', 'Open Sideways']]} />
+              </Row>
+            </Group>
+            <Group head="Playlists" foot="Songs you add on Spotify to a playlist you imported show up in Studio too. Nothing is ever removed, and nothing changes on Spotify.">
+              <Row k="autosync" label="Auto Sync">
+                <SetToggle label="Auto Sync" on={theme.autoSync !== false} onToggle={() => setThemeKey('autoSync', theme.autoSync === false)} />
               </Row>
             </Group>
             <Group head="Lists" foot="Plays shows on album and artist pages. Plays are counted either way.">
@@ -503,6 +511,8 @@ const SEARCH = [
   ['Auto-Follow Artists', 'library', 'follow', '', 'follow'],
   ['Home Page', 'library', 'home hide', '', 'home'],
   ['Album Songs', 'library', 'whole album', '', 'album'],
+  ['Auto Sync', 'library', 'spotify playlists sync new songs import resync', '', 'autosync'],
+  ['New Release Songs', 'library', 'new releases open below sideways dropdown', '', 'newrel'],
   ['Density', 'library', 'rows compact roomy list', '', 'density'],
   ['Columns', 'library', 'date added plays play counts', '', 'columns'],
   ['Playing Indicator', 'library', 'bars', '', 'indicator'],

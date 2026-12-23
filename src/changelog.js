@@ -8,6 +8,38 @@
 
 export const CHANGELOG = [
   {
+    version: '0.1.6',
+    date: '2026-12-23',
+    sections: [
+      {
+        heading: 'New',
+        items: [
+          { lead: 'New Releases', text: 'Rebuilt around cover art, with rows for Albums, Singles and EPs, and Coming Soon. Generally works the same, just a new coat of paint.' },
+          { lead: 'Playlist Pages', text: 'Retired the old playlist look for a more common one seen in other apps. Still unsure if this will be the final design, i am extremely indecisive.' },
+          { lead: 'Auto Sync', text: 'Songs you add on Spotify to a playlist you imported to Studio, now show up in Studio by themselves.', sub: [
+            'Studio checks when it opens, every half hour, and when you open a playlist. A message says which songs came in and where. Songs added get a temporary NEW tag so you know which ones were added. Pick and choose which songs get added will come at a later date.',
+            'You can auto sync whenever inside your playlist under the ‘...’ menu.',
+          ] },
+          { lead: 'Animated Reactions', text: 'Joycon Animated Emoji’s were added for songs you send to your friends. Try it out or don’t, idrc.' },
+        ],
+      },
+      {
+        heading: 'Changed',
+        items: [
+          { lead: 'Player Buttons', text: 'The buttons in the Now Playing bar are bigger and clearer, with new Shuffle and Repeat icons.' },
+          { lead: 'Listen Along', text: 'Listen Along is turned off for now. I’m not happy with the UI design or how it works currently. This will return at a later date.' },
+        ],
+      },
+      {
+        heading: 'Fixed',
+        items: [
+          'Fixed setup showing again after an update, with your theme and other settings back to the start. Updating now saves everything before Studio restarts, and Studio keeps a copy of your settings that it puts back if they’re ever lost.',
+          'Fixed “Spotify isn’t letting it play on this account right now” staying under Spotify Player in Settings after switching to another Spotify account. It now clears once Studio’s player plays a song or a different account signs in.',
+        ],
+      },
+    ],
+  },
+  {
     version: '0.1.5',
     date: '2026-12-08',
     sections: [

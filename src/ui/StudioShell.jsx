@@ -37,6 +37,7 @@ export default function StudioShell({
   onAddTracksToPlaylist,
   onRenamePlaylist,
   onUpdatePlaylist,
+  onRefreshPlaylists,
   onRemoveFromPlaylist,
   onImportFiles,
   onImportFolder,
@@ -374,6 +375,7 @@ export default function StudioShell({
         onAddTracksToPlaylist={onAddTracksToPlaylist}
         onRenamePlaylist={onRenamePlaylist}
         onUpdatePlaylist={onUpdatePlaylist}
+        onRefreshPlaylists={onRefreshPlaylists}
         onSetAlbumCover={onSetAlbumCover}
         onRemoveFromPlaylist={onRemoveFromPlaylist}
         onReorderPlaylist={onReorderPlaylist}

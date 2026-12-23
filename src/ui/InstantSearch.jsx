@@ -10,6 +10,7 @@ import {
 import { api, fmtMs, fmtSec, titleCase } from '../lib/format.js';
 import { parseSpotifyLink } from '../lib/spotifyLink.js';
 import { PauseIcon, PlayIcon } from './sharedUI.jsx';
+import { PlayPauseIcon, RepeatIcon, ShuffleIcon, ShufflePath } from './TransportIcons.jsx';
 import { PlayingBars, useRowDrag } from './home/common.jsx';
 import { coverAt } from '../lib/coverUrl.js';
 import { usePlaybackTime, useProgressFill } from '../lib/playbackClock.js';
@@ -126,7 +127,7 @@ const Ico = {
   spark: <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM18 16l.8 2.2L21 19l-2.2.8L18 22l-.8-2.2L15 19l2.2-.8z" />,
   x: <path d="M6 6l12 12M18 6L6 18" />,
   clock: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>,
-  shuffle: <path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />,
+  shuffle: <ShufflePath />,
   edit: <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z" />,
 };
 
@@ -435,34 +436,28 @@ function MiniPlayer({ mini, lyricsOpen = false, onToggleLyrics = null }) {
           <span className="sth-npbar-t st-num isx-mini-time" style={{ textAlign: 'right' }}>{fmtSec(shown) || '0:00'}</span>
           {onToggleShuffle ? (
             <button type="button" className={`sth-npbtn is-toggle${shuffleOn ? ' is-on' : ''}`} onClick={onToggleShuffle}
-              title={shuffleOn ? 'Shuffle on' : 'Shuffle off'} aria-label="Shuffle" aria-pressed={!!shuffleOn}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M16 3h5v5" /><path d="M4 20L21 3" /><path d="M21 16v5h-5" /><path d="M15 15l6 6" /><path d="M4 4l5 5" />
-              </svg>
+              title={shuffleOn ? 'Shuffle On' : 'Shuffle Off'} aria-label="Shuffle" aria-pressed={!!shuffleOn}>
+              <ShuffleIcon on={!!shuffleOn} />
             </button>
           ) : null}
           {onPrev ? (
             <button type="button" className="sth-npbtn" onClick={onPrev} title="Previous" aria-label="Previous">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l-7 7 7 7" /></svg>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" style={{ strokeWidth: 2 }} strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l-7 7 7 7" /></svg>
             </button>
           ) : null}
           <button type="button" className="sth-npbar-play" onClick={onToggle} title={playing ? 'Pause' : 'Play'} aria-label={playing ? 'Pause' : 'Play'}>
-            {playing ? <PauseIcon size={17} /> : <PlayIcon size={17} />}
+            <PlayPauseIcon playing={!!playing} />
           </button>
           {onNext ? (
             <button type="button" className="sth-npbtn" onClick={onNext} title="Next" aria-label="Next">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 5l7 7-7 7" /></svg>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" style={{ strokeWidth: 2 }} strokeLinecap="round" strokeLinejoin="round"><path d="M9 5l7 7-7 7" /></svg>
             </button>
           ) : null}
           {onToggleRepeat ? (
             <button type="button" className={`sth-npbtn is-toggle${repeat !== 'off' ? ' is-on' : ''}`} onClick={onToggleRepeat}
-              title={repeat === 'one' ? 'Repeat this song' : repeat === 'all' ? 'Repeat queue' : 'Repeat off'}
+              title={repeat === 'one' ? 'Repeat One' : repeat === 'all' ? 'Repeat All' : 'Repeat Off'}
               aria-label={repeat === 'one' ? 'Repeat: this song' : repeat === 'all' ? 'Repeat: queue' : 'Repeat: off'} aria-pressed={repeat !== 'off'}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="17 1 21 5 17 9" /><path d="M3 11V9a4 4 0 0 1 4-4h14" />
-                <polyline points="7 23 3 19 7 15" /><path d="M21 13v2a4 4 0 0 1-4 4H3" />
-                {repeat === 'one' ? <text x="12" y="15" textAnchor="middle" fontSize="9" fontWeight="700" fill="currentColor" stroke="none">1</text> : null}
-              </svg>
+              <RepeatIcon mode={repeat} />
             </button>
           ) : null}
           <span className="sth-npbar-t st-num isx-mini-time">{fmtSec(dur)}</span>

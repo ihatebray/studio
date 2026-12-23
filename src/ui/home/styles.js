@@ -610,8 +610,6 @@ export const HOME_CSS = `
           border-radius: 0 0 var(--r-ctl-s) var(--r-ctl-s); }
         .sth-libact-primary { color: var(--st-text); background: rgba(var(--st-acc-rgb), 0.16); }
         .sth-libact-primary:hover { background: rgba(var(--st-acc-rgb), 0.26); }
-        .sth-plcover-veil { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #fff; background: rgba(0,0,0,0.55); opacity: 0; transition: opacity 0.16s ease; }
-        .sth-plcover:hover .sth-plcover-veil { opacity: 1; }
 
 
         /* Selectable rows in the left list pane */
@@ -1036,11 +1034,15 @@ export const HOME_CSS = `
         .sth-npbtn:hover { color: #fff; background: rgba(255,255,255,0.08); }
         .sth-npbtn.is-on { color: #fff; }
         /* On/off toggles (shuffle, repeat, queue, lyrics): off is dimmer, on
-           is full white on a soft circle, so the state reads at a glance
-           rather than as a shade of grey. */
+           is full white with a dot under it, so the state reads at a glance
+           rather than as a shade of grey. No box behind them. */
         .sth-npbtn.is-toggle { position: relative; color: rgba(255,255,255,0.5); }
+        .sth-npbtn.is-toggle, .sth-npbtn.is-toggle:hover, .sth-npbtn.is-toggle.is-on { background: none; }
         .sth-npbtn.is-toggle:hover { color: rgba(255,255,255,0.85); }
-        .sth-npbtn.is-toggle.is-on { color: #fff; background: rgba(255,255,255,0.14); }
+        .sth-npbtn.is-toggle.is-on { color: #fff; }
+        .sth-npbtn.is-toggle.is-on::after { content: ''; position: absolute; left: 50%; top: 28px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: #fff; animation: sthDot 0.42s cubic-bezier(0.3,1.7,0.5,1) both; }
+        @keyframes sthDot { from { transform: translateY(-7px) scale(0); } }
+        @media (prefers-reduced-motion: reduce) { .sth-npbtn.is-toggle.is-on::after { animation: none; } }
         .sth-npbtn-count { position: absolute; top: 1px; right: 0; min-width: 14px; height: 14px; padding: 0 3px; box-sizing: border-box; border-radius: 7px;
           font-size: 9px; font-weight: 800; line-height: 14px; text-align: center; background: rgb(var(--st-acc-rgb)); color: var(--st-acc-ink, #0d0f1c); }
         .sth-npbar-title { color: #fff; }

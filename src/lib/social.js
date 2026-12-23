@@ -19,7 +19,7 @@ export function relayUrl() {
   try { return (localStorage.getItem('studio:relayUrl') || LISTEN_RELAY_URL || '').replace(/\/+$/, ''); } catch { return LISTEN_RELAY_URL; }
 }
 
-const store = { status: 'checking', self: null, error: '', welcome: null, notice: null, relay: '', myNow: null, myStats: null, chats: {}, chatWith: '', incoming: null };
+const store = { status: 'checking', self: null, error: '', welcome: null, notice: null, relay: '', myNow: null, myStats: null, chats: {}, chatWith: '', incoming: null, reaction: null };
 const subs = new Set();
 function emit() { for (const fn of subs) { try { fn(store); } catch { /* ignore */ } } }
 function set(patch) { Object.assign(store, patch); emit(); }
@@ -104,6 +104,7 @@ function openSocket(st) {
       return;
     }
     if (m.t === 'msg') { gotMessage(m); return; }
+    if (m.t === 'react') { gotReaction(m); return; }
     if (m.t === 'read') { setUnread(m.uid, 0); return; }
     if (m.t === 'signedout') { closeSocket(); await api()?.accountSignOut?.().catch(() => {}); set({ status: 'out', self: null, myStats: null }); }
   };
@@ -226,6 +227,39 @@ export function dropFailed(uid, id) {
   set({ chats: { ...store.chats, [uid]: { ...c, msgs: c.msgs.filter((x) => x.id !== id) } } });
 }
 export const clearIncoming = () => set({ incoming: null });
+
+/* ---- Reactions on songs in a chat --------------------------------------
+ * msg.reacts is { emoji: [uid, …] }: several per person, each emoji once. */
+export const REACTIONS = ['heart', 'fire', 'pleading', 'crying'];
+function setReacts(uid, id, reacts) {
+  const c = store.chats[uid];
+  if (!c?.msgs?.some((x) => x.id === id)) return;
+  set({ chats: { ...store.chats, [uid]: { ...c, msgs: c.msgs.map((x) => (x.id === id ? { ...x, reacts: reacts || {} } : x)) } } });
+}
+function gotReaction(m) {
+  setReacts(m.uid, m.id, m.reacts);
+  // A friend's reaction while that chat isn't open: a quiet word about it.
+  if (m.by !== store.self?.uid && m.on && store.chatWith !== m.uid) {
+    seq += 1;
+    set({ reaction: { uid: m.uid, id: m.id, emoji: m.emoji, n: seq } });
+  }
+}
+export const clearReaction = () => set({ reaction: null });
+/** Add or take back your reaction on a song in the chat with uid. */
+export async function reactTo(uid, id, emoji, on) {
+  const msg = store.chats[uid]?.msgs?.find((x) => x.id === id);
+  const me = store.self?.uid;
+  if (!msg || !me || !REACTIONS.includes(emoji)) return { ok: false };
+  const before = msg.reacts || {};
+  const users = new Set(before[emoji] || []);
+  if (on) users.add(me); else users.delete(me);
+  const next = { ...before };
+  if (users.size) next[emoji] = [...users]; else delete next[emoji];
+  setReacts(uid, id, next);
+  const r = await call('POST', '/api/me/react', { to: uid, id, emoji, on });
+  setReacts(uid, id, r.ok && r.reacts ? r.reacts : before);
+  return r;
+}
 
 async function call(method, path, body) {
   const r = await api()?.accountCall?.(method, path, body).catch(() => null);

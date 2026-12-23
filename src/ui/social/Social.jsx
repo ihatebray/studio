@@ -22,9 +22,14 @@ import {
   sendRequest, acceptRequest, declineRequest, cancelRequest, removeFriend, blockUser, unblockUser, removeComputer,
   viewProfile, cachedView, prefetchViews, uploadPicture, removePicture, publishStats, publicArt, socialState,
   myDot, dotOf, unreadTotal, openChat, loadChat, sendMessage, dropFailed, clearIncoming,
+  REACTIONS, reactTo, clearReaction,
 } from '../../lib/social.js';
+import heartGif from '../../assets/react/heart.gif';
+import fireGif from '../../assets/react/fire.gif';
+import pleadingGif from '../../assets/react/pleading.gif';
+import cryingGif from '../../assets/react/crying.gif';
 import { playNotify } from '../../lib/notifySound.js';
-import { joinSession, savedName } from '../../lib/listenAlong.js';
+import { LISTEN_ALONG, joinSession, savedName } from '../../lib/listenAlong.js';
 import { useToast } from '../Toasts.jsx';
 import { StudioColorPicker } from '../home/Settings.jsx';
 import { MENU_SURFACE, MenuItem } from '../home/common.jsx';
@@ -432,6 +437,28 @@ textarea.ssc-fbox { height: 48px; padding: 7px 10px; resize: none; line-height: 
 .ssf-song .meta span { display: block; font-size: 12px; color: rgba(255,255,255,.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ssf-grp.me .ssf-song .meta small { color: rgba(255,255,255,.5); }
 .ssf-sa { display: flex; gap: 4px; }
+/* Reactions under a song: still until they're hovered or just arrived. */
+.ssf-rx { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; max-width: 268px; min-height: 0; }
+.ssf-grp.me .ssf-rx { justify-content: flex-end; }
+.ssf-rx-c { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px 0 4px; border-radius: 13px; cursor: pointer; font: inherit; font-size: 12px; font-weight: 800; color: rgba(255,255,255,.8);
+  background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.1); transition: background .15s, border-color .15s, transform .15s; animation: sscRxIn .4s cubic-bezier(.2,.9,.3,1.4) both; }
+.ssf-rx-c:hover { background: rgba(255,255,255,.13); }
+.ssf-rx-c.solo { padding: 0 4px; }
+.ssf-grp.me .ssf-rx-add, .ssf-grp.me .ssf-rx-pick { order: -1; }
+.ssf-rx-c.mine { background: rgba(255,255,255,.16); border-color: rgba(255,255,255,.42); color: #fff; }
+.ssf-rx-c:active { transform: scale(.92); }
+.ssf-rx-c img, .ssf-rx-p img { width: 20px; height: 20px; display: block; pointer-events: none; }
+.ssf-rx-add { width: 26px; height: 26px; border-radius: 13px; border: 1px dashed rgba(255,255,255,.22); background: none; color: rgba(255,255,255,.55); display: grid; place-items: center; cursor: pointer; padding: 0;
+  opacity: 0; transition: opacity .15s, color .15s, border-color .15s; }
+.ssf-item:hover .ssf-rx-add, .ssf-rx-add.open, .ssf-rx-add:focus-visible { opacity: 1; }
+.ssf-rx-add:hover, .ssf-rx-add.open { color: #fff; border-color: rgba(255,255,255,.5); }
+.ssf-rx-pick { display: inline-flex; gap: 2px; padding: 3px; border-radius: 16px; background: rgba(20,20,22,.96); border: 1px solid rgba(255,255,255,.12); box-shadow: 0 8px 24px rgba(0,0,0,.45); animation: sscRxIn .25s cubic-bezier(.2,.9,.3,1.3) both; }
+.ssf-rx-p { width: 32px; height: 32px; border-radius: 12px; border: 0; background: none; display: grid; place-items: center; cursor: pointer; padding: 0; transition: background .12s, transform .15s; }
+.ssf-rx-p img { width: 26px; height: 26px; }
+.ssf-rx-p:hover { background: rgba(255,255,255,.1); transform: scale(1.12); }
+.ssf-rx-p.mine { background: rgba(255,255,255,.14); }
+@keyframes sscRxIn { from { opacity: 0; transform: scale(.4); } }
+@media (prefers-reduced-motion: reduce) { .ssf-rx-c, .ssf-rx-pick { animation: none; } }
 .ssf-sq { width: 30px; height: 30px; flex: none; border-radius: 9px; border: 0; padding: 0; background: rgba(255,255,255,.1); color: #fff; display: grid; place-items: center; cursor: pointer; transition: background .15s, color .15s, transform .15s; }
 .ssf-sq:hover:not(:disabled) { background: rgba(255,255,255,.18); }
 .ssf-sq.w { background: #fff; color: #111; }
@@ -822,7 +849,7 @@ function NowBox({ pres, onSearch, onAlong }) {
           <div style={{ minWidth: 0 }}><b>{s.title}</b><span>{s.artist}</span>{s.album ? <span>{s.album}</span> : null}</div>
           {prog && prog.len ? <div className="ssc-bar"><span>{clock(prog.pos)}</span><i><b style={{ width: `${Math.min(100, (prog.pos / prog.len) * 100)}%` }} /></i><span>{clock(prog.len)}</span></div> : null}
           <div className="ssc-acts">
-            {pres.session ? <button type="button" className="ssc-btn acc" onClick={() => onAlong?.(pres.session)}>Join Listen Along</button> : null}
+            {LISTEN_ALONG && pres.session ? <button type="button" className="ssc-btn acc" onClick={() => onAlong?.(pres.session)}>Join Listen Along</button> : null}
             <button type="button" className={`ssc-btn ${pres.session ? 'g' : 'acc'}`} onClick={() => onSearch?.(`${s.title} ${s.artist}`)}>Find This Song</button>
           </div>
         </div>
@@ -981,6 +1008,19 @@ export function SocialLayer({ onSearch, discordPresenceEnabled, onSetDiscordPres
     const text = m.msg.song ? `${name} sent you ${m.msg.song.title}${m.msg.text ? `: ${m.msg.text}` : ''}` : `${name}: ${m.msg.text}`;
     pushToast?.({ message: text.length > 140 ? `${text.slice(0, 139)}…` : text, kind: 'info', action: { label: 'Reply', onClick: () => openConversation(m.uid) } });
   }, [s.incoming, s.self, pushToast]);
+  // A friend reacting to a song while that chat isn't open.
+  useEffect(() => {
+    const r = s.reaction;
+    if (!r) return;
+    clearReaction();
+    if (myDot() === 'dnd') return;
+    const f = s.self?.friends?.find((x) => x.uid === r.uid);
+    const name = f?.card?.name || 'A friend';
+    const msg = s.chats[r.uid]?.msgs?.find((x) => x.id === r.id);
+    const title = msg?.song?.title;
+    playNotify('message', { soft: true });
+    pushToast?.({ message: `${name} reacted ${REACT_EMOJI[r.emoji] || ''} to ${title || 'your song'}`.replace(/\s+/g, ' '), kind: 'info', action: { label: 'Open', onClick: () => openConversation(r.uid) } });
+  }, [s.reaction, s.self, s.chats, pushToast]);
   // Signing in opens your card at the welcome.
   useEffect(() => { if (s.welcome) setUi({ welcome: true }); }, [s.welcome]);
 
@@ -1268,6 +1308,106 @@ function dayLabel(at) {
 }
 const timeOf = (at) => new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
+/* The four reactions a song can get, each an animation that plays while
+   it's hovered, or for a moment when it arrives, and holds still otherwise. */
+const REACT_GIFS = { heart: heartGif, fire: fireGif, pleading: pleadingGif, crying: cryingGif };
+const REACT_NAMES = { heart: 'Love', fire: 'Fire', pleading: 'Pleading', crying: 'Crying' };
+export const REACT_EMOJI = { heart: '❤️', fire: '🔥', pleading: '🥺', crying: '😭' };
+const stills = new Map();
+/** The first frame of a reaction's animation, to show while it rests. */
+function useStill(key) {
+  const [src, setSrc] = useState(() => stills.get(key) || '');
+  useEffect(() => {
+    if (stills.has(key)) { setSrc(stills.get(key)); return undefined; }
+    let alive = true;
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth; c.height = img.naturalHeight;
+        c.getContext('2d').drawImage(img, 0, 0);
+        const url = c.toDataURL('image/png');
+        stills.set(key, url);
+        if (alive) setSrc(url);
+      } catch { /* shows the animation instead */ }
+    };
+    img.src = REACT_GIFS[key];
+    return () => { alive = false; };
+  }, [key]);
+  return src;
+}
+function ReactImg({ k, live }) {
+  const still = useStill(k);
+  return <img src={live || !still ? REACT_GIFS[k] : still} alt="" draggable={false} />;
+}
+
+function Reactions({ reacts, me, friendName, onReact, canReact }) {
+  const [open, setOpen] = useState(false);
+  const [hot, setHot] = useState(null);       // the chip under the mouse
+  const [fresh, setFresh] = useState({});     // just arrived: animate for a moment
+  const wrap = useRef(null);
+  const prev = useRef(reacts || {});
+  useEffect(() => {
+    const was = prev.current || {};
+    prev.current = reacts || {};
+    const grew = REACTIONS.filter((k) => (reacts?.[k]?.length || 0) > (was[k]?.length || 0));
+    if (!grew.length) return undefined;
+    setFresh((f) => ({ ...f, ...Object.fromEntries(grew.map((k) => [k, true])) }));
+    const t = setTimeout(() => setFresh((f) => { const n = { ...f }; grew.forEach((k) => delete n[k]); return n; }), 2600);
+    return () => clearTimeout(t);
+  }, [reacts]);
+  useEffect(() => {
+    if (!open) return undefined;
+    const down = (e) => { if (wrap.current && !wrap.current.contains(e.target)) setOpen(false); };
+    const key = (e) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', down);
+    document.addEventListener('keydown', key);
+    return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key); };
+  }, [open]);
+  const list = REACTIONS.filter((k) => reacts?.[k]?.length);
+  if (!list.length && !canReact) return null;
+  const who = (k) => {
+    const ids = reacts?.[k] || [];
+    const names = ids.map((id) => (id === me ? 'You' : friendName || 'Them'));
+    return `${names.join(' and ')} reacted ${REACT_NAMES[k]}`;
+  };
+  return (
+    <div className="ssf-rx" ref={wrap}>
+      {list.map((k) => {
+        const mine = (reacts[k] || []).includes(me);
+        return (
+          <button key={k} type="button" className={`ssf-rx-c${mine ? ' mine' : ''}${reacts[k].length > 1 ? '' : ' solo'}`} title={who(k)} aria-label={`${who(k)}. ${mine ? 'Take yours back' : 'React too'}`}
+            disabled={!canReact} onMouseEnter={() => setHot(k)} onMouseLeave={() => setHot(null)}
+            onClick={() => onReact(k, !mine)}>
+            <ReactImg k={k} live={hot === k || fresh[k]} />{reacts[k].length > 1 ? reacts[k].length : null}
+          </button>
+        );
+      })}
+      {canReact ? (
+        open ? (
+          <span className="ssf-rx-pick" role="menu" aria-label="React">
+            {REACTIONS.map((k) => {
+              const mine = (reacts?.[k] || []).includes(me);
+              return (
+                <button key={k} type="button" role="menuitem" className={`ssf-rx-p${mine ? ' mine' : ''}`} title={REACT_NAMES[k]} aria-label={`${REACT_NAMES[k]}${mine ? ', yours' : ''}`}
+                  onClick={() => { onReact(k, !mine); setOpen(false); }}>
+                  <ReactImg k={k} live />
+                </button>
+              );
+            })}
+          </span>
+        ) : (
+          <button type="button" className="ssf-rx-add" title="React" aria-label="React" onClick={() => setOpen(true)}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" /><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0" /><path d="M9 9.5h.01M15 9.5h.01" />
+            </svg>
+          </button>
+        )
+      ) : null}
+    </div>
+  );
+}
+
 function SongCard({ song, mine, onPlaySong, onTogglePlay }) {
   const s = useSocial();
   const [busy, setBusy] = useState('');
@@ -1298,6 +1438,7 @@ function SongCard({ song, mine, onPlaySong, onTogglePlay }) {
 
 function ChatView({ uid, onBack, onPlaySong, onTogglePlay, library, playEvents, coverFor }) {
   const s = useSocial();
+  const pushToast = useToast();
   const f = s.self?.friends?.find((x) => x.uid === uid);
   const chat = s.chats[uid] || { msgs: [] };
   const [text, setText] = useState('');
@@ -1382,6 +1523,10 @@ function ChatView({ uid, onBack, onPlaySong, onTogglePlay, library, playEvents, 
               {g.items.map((m) => (
                 <div className={`ssf-item${m.pending ? ' pending' : ''}`} key={m.id} title={timeOf(m.at)}>
                   {m.song ? <SongCard song={m.song} mine={g.mine} onPlaySong={onPlaySong} onTogglePlay={onTogglePlay} /> : null}
+                  {m.song ? (
+                    <Reactions reacts={m.reacts} me={s.self?.uid} friendName={name} canReact={!m.pending && !m.failed && !String(m.id).startsWith('tmp-')}
+                      onReact={(k, on) => { reactTo(uid, m.id, k, on).then((r) => { if (r && !r.ok && r.error) pushToast?.({ message: r.error, kind: 'error' }); }); }} />
+                  ) : null}
                   {m.text ? <div className="ssf-bb">{m.text}</div> : null}
                   {m.failed ? <span className="ssc-failed">{m.failed}<button type="button" onClick={() => { dropFailed(uid, m.id); sendMessage(uid, { text: m.text || '', song: m.song || null }); }}>Retry</button><button type="button" onClick={() => dropFailed(uid, m.id)}>Remove</button></span> : null}
                 </div>

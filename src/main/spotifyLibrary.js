@@ -18,7 +18,7 @@ import { helperTracks } from './spotifyPlayer.js';
 import { upsertTracks, idsForFilePaths, loadAllTracks } from './libraryDb.js';
 import { isPlaceholderTitle } from '../lib/placeholderTitles.js';
 
-const SPOTIFY_PATH_PREFIX = 'spotify:track:';
+export const SPOTIFY_PATH_PREFIX = 'spotify:track:';
 
 export const isStreamedPath = (p) => typeof p === 'string' && p.startsWith(SPOTIFY_PATH_PREFIX);
 const streamedPathFor = (id) => `${SPOTIFY_PATH_PREFIX}${id}`;

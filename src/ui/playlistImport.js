@@ -25,15 +25,18 @@ export async function importSpotifyPlaylist(a, item, { onCreatePlaylist, onAddTr
   const songs = ((r?.ok ? r.data : []) || []).filter((x) => x?.spotifyId);
   if (!songs.length) { say(r?.ok ? 'Empty' : 'Couldn’t read', 'bad'); return 0; }
   const ids = [];
+  const got = [];
   for (let i = 0; i < songs.length; i += 100) {
     say(`${Math.min(i, songs.length)} / ${songs.length}`);
     const res = await a.saveSpotifyMany(songs.slice(i, i + 100));
-    for (const t of res?.tracks || []) if (t?.id != null) ids.push(t.id);
+    for (const t of res?.tracks || []) if (t?.id != null) { ids.push(t.id); got.push(String(t.filePath || '').split(':').pop()); }
   }
   if (!ids.length) { say('Couldn’t save', 'bad'); return 0; }
-  const pl = await onCreatePlaylist?.({ name: item.name || 'Spotify playlist', coverArt: item.cover || item.image || null });
+  const pl = await onCreatePlaylist?.({ name: item.name || 'Spotify playlist', coverArt: item.cover || item.image || null, spotifyId: item.kind === 'liked' ? 'liked' : item.id });
   if (!pl?.ok || pl.id == null) { say('Couldn’t create', 'bad'); return 0; }
   await onAddTracksToPlaylist?.(pl.id, ids);
+  // What Auto Sync starts from: anything added on Spotify after this is new.
+  await a.playlistSyncSeed?.(pl.id, got);
   say(`${ids.length} songs ✓`, 'ok');
   return ids.length;
 }

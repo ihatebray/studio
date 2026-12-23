@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { formatTime } from '../../lib/mediaUtils.js';
 import { CompactVizSlot } from '../CompactVisualizer.jsx';
 import { ExplicitBadge, PlayIcon } from '../sharedUI.jsx';
+import { ShufflePath } from '../TransportIcons.jsx';
 import { MENU_SURFACE, MI, MenuItem, PauseGlyph, PlayGlyph, PlayingBars } from './common.jsx';
 import { SORT_LABELS } from './constants.js';
 import { hoverStyle } from '../hover.js';
@@ -240,7 +241,7 @@ export function LibHeader({
         {onShuffle ? (
           <button type="button" className="sth-libact" onClick={onShuffle} style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5" />
+              <ShufflePath />
             </svg>
             <span className="sth-libact-label">Shuffle</span>
           </button>

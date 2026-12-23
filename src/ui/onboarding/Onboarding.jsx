@@ -146,7 +146,7 @@ const FEATS = [
   ['One Library', 'Your Spotify songs, playlists and the music on your computer, together.', ['#ffcfa8', '#ff9d6e'], <><path d="M9 18V5.5l11-2V16" /><circle cx="6.5" cy="18" r="2.5" /><circle cx="17.5" cy="16" r="2.5" /></>],
   ['Synced Lyrics', 'Lyrics that follow along word by word. Spot a mistake? Fix it.', ['#a8f0dc', '#4fd1ae'], <path d="M4 6h16M4 11h12M4 16h8" />],
   ['Colors From the Cover', 'Every song changes the app to match its cover.', ['#c8b4ff', '#8f6bff'], <><circle cx="12" cy="12" r="8" /><path d="M12 4a8 8 0 0 1 0 16" /></>],
-  ['Friends and Listen Along', 'See what friends are playing, send them songs and listen in sync.', ['#ffc4d8', '#ff86b4'], <><circle cx="9" cy="9" r="3.2" /><circle cx="16.5" cy="10.5" r="2.5" /><path d="M3.5 19c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5M14.5 15.2c2.4-.4 4.6.8 5.5 3.8" /></>],
+  ['Friends', 'See what friends are playing, chat and send each other songs.', ['#ffc4d8', '#ff86b4'], <><circle cx="9" cy="9" r="3.2" /><circle cx="16.5" cy="10.5" r="2.5" /><path d="M3.5 19c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5M14.5 15.2c2.4-.4 4.6.8 5.5 3.8" /></>],
   ['New Releases', 'Follow your favorite artists and count down to their next album.', ['#fff0b8', '#ffc44a'], <path d="M12 3.6l2.6 5.3 5.8.85-4.2 4.1 1 5.75L12 16.9l-5.2 2.7 1-5.75-4.2-4.1 5.8-.85z" />],
 ];
 
@@ -470,7 +470,7 @@ function FriendsScreen({ discord, onNext }) {
   return (
     <>
       <h2 className="ob-a" style={{ '--d': '.05s' }}>Listen with friends</h2>
-      <p className="ob-sub ob-a" style={{ '--d': '.15s' }}>Sign in with Discord to make a profile, add friends, send each other songs and use Listen Along.</p>
+      <p className="ob-sub ob-a" style={{ '--d': '.15s' }}>Sign in with Discord to make a profile, add friends, chat and send each other songs.</p>
       <div className="ob-fr">
         <div className="ob-pcard">
           <div className="ob-banner">{card?.banner ? <img src={card.banner} alt="" draggable={false} /> : null}</div>
